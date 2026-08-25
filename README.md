@@ -419,7 +419,7 @@ don't own unless it's public or they're an admin.
 ## Metrics (bStats)
 
 EFF reports anonymous usage stats via [bStats](https://bstats.org/plugin/bukkit/EFF/33044)
-(plugin id `33044`) - things like player count, server version, and Java
+- things like player count, server version, and Java
 version, the same as most Bukkit/Paper plugins. No personal data is
 collected. This can be turned off server-wide in `plugins/bStats/config.yml`
 (`enabled: false`) without affecting anything else in EFF.
