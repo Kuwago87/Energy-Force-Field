@@ -6,6 +6,10 @@ it becomes a solid, invisible barrier that crackles with `sculk_charge_pop`
 particles and hums; lower it and the space opens back up exactly as it was
 before.
 
+Now available on Modrinth: 
+
+https://modrinth.com/plugin/energy-force-field
+
 ## Requirements
 
 - Paper (or a Paper fork) for Minecraft / Paper API **26.2** (what used to
