@@ -226,12 +226,12 @@ max-volume-without-confirm: 5000
 
 # How often (in ticks, 20 ticks = 1 second) the ambient shimmer/hum effect
 # runs on every currently-raised field.
-ambient-interval-ticks: 40
+ambient-interval-ticks: 80
 
 # How many shimmer particles are scattered across a raised field's surface
 # each ambient pass. Turn this down if you have a lot of large fields raised
 # at once and notice particle lag.
-ambient-particle-count: 420
+ambient-particle-count: 1000
 
 # How often (in ticks) the top and bottom edge of a raised field is re-traced
 # with particles. This is intentionally much more frequent than
@@ -249,7 +249,7 @@ edge-outline-interval-ticks: 4
 # thinner-looking. 0.5 by default (matches earlier versions); try 0.15-0.25
 # for a noticeably crisper line. Still cheap either way since this only
 # scales with a field's perimeter, not its volume.
-edge-particle-spacing: 0.5
+edge-particle-spacing: 0.25
 
 # Radius (in blocks) within which players hear the ambient hum of a raised field.
 ambient-sound-radius: 16
@@ -278,25 +278,16 @@ effects:
   ambient-sound: BLOCK_BEACON_AMBIENT
   resist-sound: ENTITY_ENDERMAN_TELEPORT
 
-  wall-particle: SCULK_CHARGE_POP
-  wall-particle-color: "3399FF"
-  wall-particle-size: 1.0
-
-  ambient-particle: SCULK_CHARGE_POP
-  ambient-particle-color: "3399FF"
-  ambient-particle-size: 1.0
-
-  resist-particle: SCULK_CHARGE_POP
-  resist-particle-color: "FF3333"
+  wall-particle: scrape
+  ambient-particle: scrape
+  resist-particle: sweep_attack
   resist-particle-size: 1.0
 
   # Traces a raised field's wireframe (top/bottom perimeter + the 4 vertical
   # corners) - kept separate from ambient-particle above so the edges can be
   # a brighter/different color than the hazier face shimmer, like a glowing
   # cage outline around a translucent energy wall.
-  edge-particle: SCULK_CHARGE_POP
-  edge-particle-color: "AEEFFF"
-  edge-particle-size: 1.2
+  edge-particle: end_rod
 
 messages:
   prefix: "&b&l[EFF]&r "
