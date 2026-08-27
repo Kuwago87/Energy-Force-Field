@@ -49,6 +49,69 @@ public final class SelectionManager {
         pos2.remove(player.getUniqueId());
     }
 
+    /**
+     * Unmarks just corner 1 (or 2), leaving the other corner's marker and
+     * pending state untouched - used when a physical corner-marker rod gets
+     * punched out from under a pending selection (see WandListener) and only
+     * that one corner needs to go back to "unset".
+     */
+    public void clearPos1(UUID playerId) {
+        pos1.remove(playerId);
+    }
+
+    public void clearPos2(UUID playerId) {
+        pos2.remove(playerId);
+    }
+
+    /**
+     * Scans every player's pending corner selections for one sitting at this
+     * exact block location - used when a corner-marker rod gets punched out
+     * by *anyone*, not just whoever placed it, so the owner's pending
+     * selection is never left pointing at a marker that isn't physically
+     * there anymore. Returns null if this location isn't currently tracked
+     * as any player's pending corner 1 or 2.
+     */
+    public MarkerHit findMarkerAt(Location loc) {
+        for (Map.Entry<UUID, Location> entry : pos1.entrySet()) {
+            if (sameBlock(entry.getValue(), loc)) {
+                return new MarkerHit(entry.getKey(), 1);
+            }
+        }
+        for (Map.Entry<UUID, Location> entry : pos2.entrySet()) {
+            if (sameBlock(entry.getValue(), loc)) {
+                return new MarkerHit(entry.getKey(), 2);
+            }
+        }
+        return null;
+    }
+
+    private static boolean sameBlock(Location a, Location b) {
+        return a != null && b != null
+                && a.getWorld() != null && a.getWorld().equals(b.getWorld())
+                && a.getBlockX() == b.getBlockX()
+                && a.getBlockY() == b.getBlockY()
+                && a.getBlockZ() == b.getBlockZ();
+    }
+
+    /** Identifies which player's pending corner (1 or 2) a marker block belongs to. */
+    public static final class MarkerHit {
+        private final UUID playerId;
+        private final int corner;
+
+        private MarkerHit(UUID playerId, int corner) {
+            this.playerId = playerId;
+            this.corner = corner;
+        }
+
+        public UUID playerId() {
+            return playerId;
+        }
+
+        public int corner() {
+            return corner;
+        }
+    }
+
     public void startLink(Player player, String zoneName) {
         pendingLink.put(player.getUniqueId(), zoneName);
     }

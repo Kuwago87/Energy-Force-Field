@@ -33,6 +33,17 @@
 # owning the zone (or forcefield.admin) on top of these nodes.
 # ============================================================================
 
+# Checks GitHub Releases once on startup (and again any time an admin runs
+# /forcefield checkupdate) for a newer published version than this plugin's
+# own version: (in the header of this jar's plugin.yml). Purely informational
+# - it never downloads or installs anything, just logs/replies with the
+# latest tag name and a link if one is found. Compares numeric version
+# segments only (ignores a leading "v"/"V" and any trailing suffix like
+# "-Beta"), so keep plugin.yml's version bumped to match whatever you tag on
+# GitHub each release, or this comparison stops being meaningful.
+update-check-enabled: true
+update-check-repo: "Kuwago87/Energy-Force-Field"
+
 # The item used as the Create/Delete tool. Left-click cycles between setting
 # corner 1 and corner 2 (setting corner 2 immediately creates the field, then
 # the cycle starts over); right-click deletes the nearest field. Must be a
@@ -144,6 +155,10 @@ beacon-ambient-particle-cap: 20000
 # out, no world changes required.
 beacon-beam-enabled: true
 beacon-beam-particle: END_ROD
+# Same DUST-for-a-custom-color trick as the effects section above - set
+# beacon-beam-particle to DUST to use these instead of END_ROD's fixed look.
+beacon-beam-particle-color: "3399FF"
+beacon-beam-particle-size: 1.0
 beacon-beam-spacing: 1.0
 
 # When a beacon field is raised, the beam extends from 0 up to full length
@@ -226,6 +241,16 @@ ambient-particle-count: 420
 # its volume, so this stays cheap even for large fields.
 edge-outline-interval-ticks: 4
 
+# Gap (in blocks) between each particle along a raised cuboid field's
+# wireframe outline. A fixed-size particle like END_ROD has no adjustable
+# "size" of its own (that's DUST-only, see effects.edge-particle-size below),
+# so this is the main way to make the outline read as a tighter, thinner-
+# looking line instead of a string of separate dots - smaller is denser and
+# thinner-looking. 0.5 by default (matches earlier versions); try 0.15-0.25
+# for a noticeably crisper line. Still cheap either way since this only
+# scales with a field's perimeter, not its volume.
+edge-particle-spacing: 0.5
+
 # Radius (in blocks) within which players hear the ambient hum of a raised field.
 ambient-sound-radius: 16
 
@@ -236,15 +261,42 @@ resist-feedback-cooldown-ms: 800
 # Particle and sound names below are validated on startup. If your server's
 # Paper version doesn't recognize one, EFF falls back to a safe default and
 # logs a warning - it will never fail to load because of this. The field's
-# signature look uses the crackling sculk_charge_pop particle.
+# signature look uses the crackling sculk_charge_pop particle by default.
+#
+# Any *-particle key below can be set to DUST instead of a built-in particle
+# name for a fully custom-colored look - any hex RGB color, any size - with
+# no resource pack needed. The matching *-particle-color / *-particle-size
+# keys only take effect when the particle above them is DUST; they're
+# ignored otherwise. For a sci-fi "holographic containment field" look
+# (glowing wireframe cage around an invisible wall), try setting
+# wall-particle, ambient-particle, and edge-particle all to DUST, giving the
+# edges a brighter/whiter color than the faces, and pairing it with a rod
+# field (whose wall is already invisible) rather than a beacon's glass dome.
 effects:
   activate-sound: BLOCK_BEACON_ACTIVATE
   deactivate-sound: BLOCK_BEACON_DEACTIVATE
   ambient-sound: BLOCK_BEACON_AMBIENT
   resist-sound: ENTITY_ENDERMAN_TELEPORT
+
   wall-particle: SCULK_CHARGE_POP
+  wall-particle-color: "3399FF"
+  wall-particle-size: 1.0
+
   ambient-particle: SCULK_CHARGE_POP
+  ambient-particle-color: "3399FF"
+  ambient-particle-size: 1.0
+
   resist-particle: SCULK_CHARGE_POP
+  resist-particle-color: "FF3333"
+  resist-particle-size: 1.0
+
+  # Traces a raised field's wireframe (top/bottom perimeter + the 4 vertical
+  # corners) - kept separate from ambient-particle above so the edges can be
+  # a brighter/different color than the hazier face shimmer, like a glowing
+  # cage outline around a translucent energy wall.
+  edge-particle: SCULK_CHARGE_POP
+  edge-particle-color: "AEEFFF"
+  edge-particle-size: 1.2
 
 messages:
   prefix: "&b&l[EFF]&r "

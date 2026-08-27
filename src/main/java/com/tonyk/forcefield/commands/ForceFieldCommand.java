@@ -7,6 +7,7 @@ import com.tonyk.forcefield.util.Cuboid;
 import com.tonyk.forcefield.util.EffectService;
 import com.tonyk.forcefield.util.LecternItem;
 import com.tonyk.forcefield.util.Messages;
+import com.tonyk.forcefield.util.UpdateChecker;
 import com.tonyk.forcefield.util.WandItem;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -25,21 +26,23 @@ import java.util.Locale;
 public final class ForceFieldCommand implements CommandExecutor, TabCompleter {
 
     private static final List<String> SUBCOMMANDS = List.of(
-            "wand", "create", "remove", "toggle", "list", "info", "link", "unlink", "reload", "help");
+            "wand", "create", "remove", "toggle", "list", "info", "link", "unlink", "reload", "checkupdate", "help");
 
     private final JavaPlugin plugin;
     private final FieldManager fields;
     private final SelectionManager selection;
     private final EffectService effects;
     private final Messages messages;
+    private final UpdateChecker updateChecker;
 
     public ForceFieldCommand(JavaPlugin plugin, FieldManager fields, SelectionManager selection,
-                              EffectService effects, Messages messages) {
+                              EffectService effects, Messages messages, UpdateChecker updateChecker) {
         this.plugin = plugin;
         this.fields = fields;
         this.selection = selection;
         this.effects = effects;
         this.messages = messages;
+        this.updateChecker = updateChecker;
     }
 
     @Override
@@ -60,6 +63,7 @@ public final class ForceFieldCommand implements CommandExecutor, TabCompleter {
             case "link" -> handleLink(sender, args);
             case "unlink" -> handleUnlink(sender, args);
             case "reload" -> handleReload(sender);
+            case "checkupdate" -> handleCheckUpdate(sender);
             default -> sendHelp(sender);
         }
         return true;
@@ -125,6 +129,11 @@ public final class ForceFieldCommand implements CommandExecutor, TabCompleter {
             return;
         }
 
+        // The rods have to come down *before* createZone runs its baseline
+        // snapshot of the cuboid - otherwise the snapshot captures "Lightning
+        // Rod" instead of air at both corners, and the field would put the
+        // rods back every time it lowers.
+        WandItem.clearMarkers(pos1, pos2);
         ForceFieldZone zone = fields.createZone(name, cuboid, player.getUniqueId(), player.getName());
         selection.clear(player);
         messages.send(sender, "zone-created", "name", zone.getName(), "blocks", String.valueOf(cuboid.volume()));
@@ -293,6 +302,13 @@ public final class ForceFieldCommand implements CommandExecutor, TabCompleter {
         messages.send(sender, "reloaded");
     }
 
+    private void handleCheckUpdate(CommandSender sender) {
+        if (!requirePermission(sender, "forcefield.admin")) {
+            return;
+        }
+        updateChecker.checkNow(sender);
+    }
+
     private void sendHelp(CommandSender sender) {
         sender.sendMessage(Component.text("ForceField commands:", NamedTextColor.AQUA));
         sender.sendMessage(Component.text("/forcefield wand", NamedTextColor.GRAY));
@@ -304,6 +320,7 @@ public final class ForceFieldCommand implements CommandExecutor, TabCompleter {
         sender.sendMessage(Component.text("/forcefield link <name>", NamedTextColor.GRAY));
         sender.sendMessage(Component.text("/forcefield unlink <name>", NamedTextColor.GRAY));
         sender.sendMessage(Component.text("/forcefield reload", NamedTextColor.GRAY));
+        sender.sendMessage(Component.text("/forcefield checkupdate", NamedTextColor.GRAY));
     }
 
     @Override

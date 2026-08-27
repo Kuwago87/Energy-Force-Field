@@ -12,17 +12,16 @@ import org.bukkit.scheduler.BukkitRunnable;
 
 /**
  * Runs frequently (every few ticks, much faster than {@link AmbientEffectTask})
- * to keep the top and bottom perimeter of every raised cuboid field traced
- * with tight, un-jittered particles, and to draw a raised beacon (spherical)
- * field's vertical "power on" beam. Minecraft particles fade out within
- * roughly a second, so this needs a short period to look like a continuously
- * visible line rather than a flicker. The cost per pass only scales with a
- * cuboid field's perimeter (not its volume) or a beam's fixed height, so it
- * stays cheap even for large fields.
+ * to keep every raised cuboid field's full wireframe - top perimeter, bottom
+ * perimeter, and the 4 vertical corners connecting them - traced with tight,
+ * un-jittered particles, and to draw a raised beacon (spherical) field's
+ * vertical "power on" beam. Minecraft particles fade out within roughly a
+ * second, so this needs a short period to look like a continuously visible
+ * line rather than a flicker. The cost per pass only scales with a cuboid
+ * field's perimeter plus its height (not its volume) or a beam's fixed
+ * height, so it stays cheap even for large fields.
  */
 public final class EdgeOutlineTask extends BukkitRunnable {
-
-    private static final double STEP = 0.5;
 
     private final JavaPlugin plugin;
     private final FieldManager fields;
@@ -67,6 +66,20 @@ public final class EdgeOutlineTask extends BukkitRunnable {
     }
 
     /**
+     * Gap (in blocks) between each particle along a cuboid field's wireframe.
+     * Since a fixed-size particle like END_ROD has no adjustable "size" of
+     * its own (unlike DUST), this is the main lever for making the outline
+     * read as a tighter/crisper line instead of a string of separate dots -
+     * smaller means denser and thinner-looking, at the cost of a few more
+     * particles per pass (still cheap; this only scales with perimeter, not
+     * volume). Floored well above zero so a mistyped 0 or negative value
+     * can't spin this into an infinite loop.
+     */
+    private double edgeSpacing() {
+        return Math.max(0.02, plugin.getConfig().getDouble("edge-particle-spacing", 0.5));
+    }
+
+    /**
      * Draws a straight vertical line of particles from each of the zone's
      * beacons up to the top of its own bubble, then stops there - it reads
      * as energy radiating from the generator to power the shell, rather than
@@ -96,6 +109,7 @@ public final class EdgeOutlineTask extends BukkitRunnable {
     }
 
     private void outline(World world, Cuboid c) {
+        double step = edgeSpacing();
         double minX = c.getMinX();
         double maxX = c.getMaxX() + 1.0;
         double minZ = c.getMinZ();
@@ -104,13 +118,25 @@ public final class EdgeOutlineTask extends BukkitRunnable {
         double topY = c.getMaxY() + 1.0;
 
         for (double y : new double[]{bottomY, topY}) {
-            for (double x = minX; x <= maxX; x += STEP) {
+            for (double x = minX; x <= maxX; x += step) {
                 effects.edgePulse(world, new Location(world, x, y, minZ));
                 effects.edgePulse(world, new Location(world, x, y, maxZ));
             }
-            for (double z = minZ; z <= maxZ; z += STEP) {
+            for (double z = minZ; z <= maxZ; z += step) {
                 effects.edgePulse(world, new Location(world, minX, y, z));
                 effects.edgePulse(world, new Location(world, maxX, y, z));
+            }
+        }
+
+        // The 4 vertical corners, connecting the top and bottom traces above
+        // into a full wireframe "cage" rather than two separate floating
+        // rectangles - this is what actually reads as a box outline at a
+        // glance instead of just top/bottom lines.
+        for (double x : new double[]{minX, maxX}) {
+            for (double z : new double[]{minZ, maxZ}) {
+                for (double y = bottomY; y <= topY; y += step) {
+                    effects.edgePulse(world, new Location(world, x, y, z));
+                }
             }
         }
     }

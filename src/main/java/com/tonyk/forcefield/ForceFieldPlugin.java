@@ -17,10 +17,16 @@ import com.tonyk.forcefield.tasks.AmbientEffectTask;
 import com.tonyk.forcefield.tasks.EdgeOutlineTask;
 import com.tonyk.forcefield.util.EffectService;
 import com.tonyk.forcefield.util.Messages;
+import com.tonyk.forcefield.util.UpdateChecker;
 import org.bstats.bukkit.Metrics;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
+
+import java.io.File;
+import java.io.FileWriter;
+import java.io.IOException;
+import java.util.logging.Level;
 
 public final class ForceFieldPlugin extends JavaPlugin {
 
@@ -34,10 +40,12 @@ public final class ForceFieldPlugin extends JavaPlugin {
     private BukkitTask ambientTask;
     private BukkitTask edgeOutlineTask;
     private Metrics metrics;
+    private UpdateChecker updateChecker;
 
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        migrateUpdateCheckConfig();
 
         this.metrics = new Metrics(this, BSTATS_PLUGIN_ID);
 
@@ -65,9 +73,11 @@ public final class ForceFieldPlugin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(
                 new BeaconGuiListener(this, fieldManager, messages), this);
 
+        this.updateChecker = new UpdateChecker(this);
+
         PluginCommand forcefieldCommand = getCommand("forcefield");
         if (forcefieldCommand != null) {
-            ForceFieldCommand executor = new ForceFieldCommand(this, fieldManager, selectionManager, effects, messages);
+            ForceFieldCommand executor = new ForceFieldCommand(this, fieldManager, selectionManager, effects, messages, updateChecker);
             forcefieldCommand.setExecutor(executor);
             forcefieldCommand.setTabCompleter(executor);
         } else {
@@ -88,6 +98,52 @@ public final class ForceFieldPlugin extends JavaPlugin {
         edgeOutlineTask = new EdgeOutlineTask(this, fieldManager, effects).runTaskTimer(this, edgeInterval, edgeInterval);
 
         getLogger().info("EFF enabled - " + fieldManager.getZones().size() + " zone(s) loaded.");
+
+        updateChecker.checkOnStartup();
+    }
+
+    /**
+     * {@code saveDefaultConfig()} only ever writes a brand new config.yml if
+     * one doesn't exist yet - a server upgrading from a pre-update-checker
+     * build already has a config.yml on disk, so it would silently keep
+     * running with the checker "on" in memory (the config getters here all
+     * have a {@code true} fallback) but never actually see the
+     * {@code update-check-enabled}/{@code update-check-repo} keys in their
+     * own file to review or turn off. This appends just those two keys - and
+     * only the ones actually missing - directly to the existing file the
+     * first time it's needed, without touching anything else already in it
+     * (unlike {@code FileConfiguration#save}, which would silently strip
+     * every comment in the file by re-serializing the whole thing). A fresh
+     * install's config.yml already has both keys from the packaged default,
+     * so this is a no-op for anyone starting clean.
+     */
+    private void migrateUpdateCheckConfig() {
+        boolean hasEnabled = getConfig().isSet("update-check-enabled");
+        boolean hasRepo = getConfig().isSet("update-check-repo");
+        if (hasEnabled && hasRepo) {
+            return;
+        }
+        File configFile = new File(getDataFolder(), "config.yml");
+        if (!configFile.isFile()) {
+            return;
+        }
+        try (FileWriter writer = new FileWriter(configFile, true)) {
+            writer.write(System.lineSeparator());
+            writer.write("# --- Added automatically by an EFF update (this existing config.yml predates" + System.lineSeparator());
+            writer.write("# the update checker) - see README for details, or set update-check-enabled" + System.lineSeparator());
+            writer.write("# to false to turn it off." + System.lineSeparator());
+            if (!hasEnabled) {
+                writer.write("update-check-enabled: true" + System.lineSeparator());
+            }
+            if (!hasRepo) {
+                writer.write("update-check-repo: \"Kuwago87/Energy-Force-Field\"" + System.lineSeparator());
+            }
+        } catch (IOException ex) {
+            getLogger().log(Level.WARNING, "Could not add update-check settings to config.yml - it will still "
+                    + "work with in-memory defaults, but won't show up in the file until this is fixed.", ex);
+            return;
+        }
+        reloadConfig();
     }
 
     @Override

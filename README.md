@@ -39,15 +39,25 @@ your server's `plugins/` folder and (re)start the server.
    of a chest - the slot refills a moment later so you can grab everything
    in one visit instead of reopening the menu each time.
 
-2. With the **Create/Delete rod** in hand: left-click cycles between the two
-   corners. First left-click sets corner 1, the next left-click sets corner
-   2 and *immediately* creates the field (auto-named after you, e.g.
-   `tony-1`, `tony-2`, ...), and the click after that starts a fresh corner
-   1 - so you can keep stamping out fields with left-click alone. Creating a
-   field also hands you 2 **Force Field Lecterns** linked to it - see
-   [Lecterns](#lecterns-the-physical-onoff-switch) below. Right-click
-   deletes the nearest field of yours - it asks for a second right-click
-   within 5 seconds to confirm.
+2. With the **Create/Delete rod** in hand: right-click marks corner 1 by
+   placing a real rod (the same block the tool itself is made of, Lightning
+   Rod by default) in the empty space you're aiming at - it stays there,
+   visible, so you can see exactly where the corner will be. Right-click
+   again to mark corner 2 the same way. With both rods down, right-click
+   *either rod* to build the field (auto-named after you, e.g. `tony-1`,
+   `tony-2`, ...) - both rods disappear and you're handed 2 **Force Field
+   Lecterns** linked to it, see
+   [Lecterns](#lecterns-the-physical-onoff-switch) below.
+   <br><br>
+   Marked a corner in the wrong spot? Left-click that rod directly (instead
+   of an empty spot) to remove it - the other corner (if already marked) is
+   left completely alone, so you only ever have to redo the one that's
+   wrong. No need to swap tools; punching a rod while holding something
+   else still works too as a fallback, but isn't necessary anymore.
+   <br><br>
+   Left-clicking anywhere that *isn't* one of your placed rods deletes the
+   nearest field of yours instead - it asks for a second left-click within
+   5 seconds to confirm.
 
 3. With the **Remote On/Off** (End Crystal) in hand: right-click to toggle
    whichever field you're actually looking at, within a 10 block radius by
@@ -325,10 +335,40 @@ for naming a field explicitly, or managing fields you don't own.
 | `link <name>` | Next block you left-click with the rod becomes this zone's redstone trigger |
 | `unlink <name>` | Remove a zone's redstone trigger |
 | `reload` | Reload config.yml and fields.yml from disk |
+| `checkupdate` | Check GitHub for a newer published release right now |
 
 Selections over `max-volume-without-confirm` blocks (5000 by default)
 require `/forcefield create <name> confirm`; the rod's quick-create is
 always capped at this size with no override, as a safety net.
+
+## Update checks
+
+On startup (and any time an admin runs `/forcefield checkupdate`), EFF asks
+GitHub for the latest published release of this plugin and compares it
+against its own `version:` (in plugin.yml). If GitHub has something newer, it
+logs a console warning (or replies directly, for `checkupdate`) naming the
+version and linking to it - nothing is ever downloaded or installed
+automatically. Configure via:
+
+```yaml
+update-check-enabled: true
+update-check-repo: "Kuwago87/Energy-Force-Field"
+```
+
+Set `update-check-enabled: false` to skip the startup check entirely (the
+`checkupdate` command still works either way). The comparison only looks at
+numeric version segments (a leading `v`/`V` and any trailing suffix like
+`-Beta` are ignored), so this stays meaningful only if `version:` in
+plugin.yml is kept in sync with whatever tag gets published on GitHub for
+each release. It only ever warns when GitHub's latest release is genuinely
+*higher* than the running version - equal or lower (e.g. a dev build ahead
+of the last published tag) stays silent.
+
+If you're upgrading an existing server whose config.yml predates this
+feature, EFF adds `update-check-enabled`/`update-check-repo` to your
+existing file automatically the first time it starts up (defaulting to
+enabled) - it only appends those two missing lines, it doesn't touch or
+reformat anything else already in your config.
 
 ## Redstone control
 
@@ -389,8 +429,11 @@ don't own unless it's public or they're an admin.
 - `max-volume-without-confirm` - safety cap described above
 - `ambient-interval-ticks` / `ambient-particle-count` / `ambient-sound-radius` - how often, how dense, and how far the shimmer/hum effect on raised fields runs
 - `edge-outline-interval-ticks` - how often the top/bottom edge of a raised field is re-traced; kept short by default so the boundary stays continuously visible instead of flickering
+- `edge-particle-spacing` - gap (in blocks) between each particle along a cuboid field's wireframe; the main way to make a fixed-size particle like `END_ROD` (which has no adjustable size of its own, unlike `DUST`) read as a tighter, thinner line instead of a string of dots - lower it for crisper edges
 - `resist-feedback-cooldown-ms` - throttle for the "the field resists you" feedback
-- `effects.*` - particle/sound names for activation, deactivation, ambient shimmer, and resist feedback (defaults to the crackling `SCULK_CHARGE_POP` particle throughout). Each one is validated on startup and falls back to a safe default (with a console warning) if your server doesn't recognize it - the plugin will never fail to load because of a bad effect name.
+- `effects.*` - particle/sound names for activation, deactivation, ambient shimmer, edge outline, and resist feedback (defaults to the crackling `SCULK_CHARGE_POP` particle throughout). Each one is validated on startup and falls back to a safe default (with a console warning) if your server doesn't recognize it - the plugin will never fail to load because of a bad effect name.
+- **Custom-colored particles**: set any `effects.*-particle` key (or `beacon-beam-particle`) to `DUST` and its matching `*-particle-color` (hex RGB, e.g. `"3399FF"`) / `*-particle-size` keys take over - any exact color, no resource pack needed. `edge-particle` is separate from `ambient-particle` specifically so the wireframe (see below) can be a different, usually brighter, color than the hazier face shimmer.
+- **A sci-fi holographic-containment look** (a glowing wireframe cage around a translucent energy wall) is achievable purely through config: set `wall-particle`, `ambient-particle`, and `edge-particle` all to `DUST`, give `edge-particle-color` something bright like white or cyan (`"AEEFFF"`) and `ambient-particle-color` a softer, saturated color like blue (`"3399FF"`), and raise `ambient-particle-count` for a denser haze. It reads best on a **rod (cuboid) field**, since its wall is already invisible (`BARRIER`) - the only thing visible is the glowing edges and the particle veil, rather than a solid glass panel getting in the way.
 - `messages.*` - every player-facing message, with `&`-style colour codes and `%placeholder%` substitution
 
 ## Notes
