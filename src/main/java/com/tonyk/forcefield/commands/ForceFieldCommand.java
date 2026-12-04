@@ -20,6 +20,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 
@@ -103,7 +104,7 @@ public final class ForceFieldCommand implements CommandExecutor, TabCompleter {
             return;
         }
         Player player = (Player) sender;
-        String name = args[1];
+        String name = nameArg(args, "confirm");
 
         if (fields.exists(name)) {
             messages.send(sender, "zone-exists", "name", name);
@@ -120,7 +121,7 @@ public final class ForceFieldCommand implements CommandExecutor, TabCompleter {
         Cuboid cuboid = Cuboid.fromLocations(pos1, pos2);
 
         long maxVolume = plugin.getConfig().getLong("max-volume-without-confirm", 5000);
-        boolean confirmed = args.length >= 3 && args[2].equalsIgnoreCase("confirm");
+        boolean confirmed = trailing(args, "confirm") != null;
         if (cuboid.volume() > maxVolume && !confirmed) {
             messages.send(sender, "too-large",
                     "blocks", String.valueOf(cuboid.volume()),
@@ -155,7 +156,7 @@ public final class ForceFieldCommand implements CommandExecutor, TabCompleter {
             sender.sendMessage(Component.text("Usage: /forcefield remove <name>", NamedTextColor.RED));
             return;
         }
-        String name = args[1];
+        String name = nameArg(args);
         if (!fields.exists(name)) {
             messages.send(sender, "zone-not-found", "name", name);
             return;
@@ -172,7 +173,7 @@ public final class ForceFieldCommand implements CommandExecutor, TabCompleter {
             sender.sendMessage(Component.text("Usage: /forcefield toggle <name> [on|off]", NamedTextColor.RED));
             return;
         }
-        String name = args[1];
+        String name = nameArg(args, "on", "off");
         ForceFieldZone zone = fields.getZone(name);
         if (zone == null) {
             messages.send(sender, "zone-not-found", "name", name);
@@ -185,13 +186,19 @@ public final class ForceFieldCommand implements CommandExecutor, TabCompleter {
         }
 
         boolean target;
-        if (args.length >= 3) {
-            target = args[2].equalsIgnoreCase("on");
+        String onOff = trailing(args, "on", "off");
+        if (onOff != null) {
+            target = onOff.equalsIgnoreCase("on");
         } else {
             target = !zone.isEnabled();
         }
 
-        fields.setEnabled(zone, target);
+        FieldManager.ToggleResult result = fields.toggleZone(zone, target);
+        if (result != FieldManager.ToggleResult.DONE) {
+            messages.send(sender, result == FieldManager.ToggleResult.NO_POWER ? "no-power" : "switch-refused",
+                    "name", zone.getName());
+            return;
+        }
         messages.send(sender, target ? "zone-raised" : "zone-lowered", "name", zone.getName());
     }
 
@@ -219,9 +226,9 @@ public final class ForceFieldCommand implements CommandExecutor, TabCompleter {
             sender.sendMessage(Component.text("Usage: /forcefield info <name>", NamedTextColor.RED));
             return;
         }
-        ForceFieldZone zone = fields.getZone(args[1]);
+        ForceFieldZone zone = fields.getZone(nameArg(args));
         if (zone == null) {
-            messages.send(sender, "zone-not-found", "name", args[1]);
+            messages.send(sender, "zone-not-found", "name", nameArg(args));
             return;
         }
         Cuboid c = zone.getCuboid();
@@ -265,7 +272,7 @@ public final class ForceFieldCommand implements CommandExecutor, TabCompleter {
             sender.sendMessage(Component.text("Usage: /forcefield link <name>", NamedTextColor.RED));
             return;
         }
-        String name = args[1];
+        String name = nameArg(args);
         if (!fields.exists(name)) {
             messages.send(sender, "zone-not-found", "name", name);
             return;
@@ -282,9 +289,9 @@ public final class ForceFieldCommand implements CommandExecutor, TabCompleter {
             sender.sendMessage(Component.text("Usage: /forcefield unlink <name>", NamedTextColor.RED));
             return;
         }
-        ForceFieldZone zone = fields.getZone(args[1]);
+        ForceFieldZone zone = fields.getZone(nameArg(args));
         if (zone == null) {
-            messages.send(sender, "zone-not-found", "name", args[1]);
+            messages.send(sender, "zone-not-found", "name", nameArg(args));
             return;
         }
         zone.clearRedstoneLink();
@@ -323,6 +330,33 @@ public final class ForceFieldCommand implements CommandExecutor, TabCompleter {
         sender.sendMessage(Component.text("/forcefield checkupdate", NamedTextColor.GRAY));
     }
 
+    /**
+     * The field name after the sub-command. Names can contain spaces
+     * ("Energy F.F. - Kuw-1"), so it's every remaining word, minus a trailing
+     * keyword like "on"/"off"/"confirm".
+     */
+    private static String nameArg(String[] args, String... trailingKeywords) {
+        int end = args.length;
+        if (end > 2 && trailing(args, trailingKeywords) != null) {
+            end--;
+        }
+        return String.join(" ", Arrays.copyOfRange(args, 1, Math.max(1, end)));
+    }
+
+    /** The last word if it's one of the keywords (and there's a name before it), else null. */
+    private static String trailing(String[] args, String... keywords) {
+        if (args.length < 3) {
+            return null;
+        }
+        String last = args[args.length - 1];
+        for (String k : keywords) {
+            if (last.equalsIgnoreCase(k)) {
+                return last;
+            }
+        }
+        return null;
+    }
+
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         List<String> out = new ArrayList<>();
@@ -334,20 +368,21 @@ public final class ForceFieldCommand implements CommandExecutor, TabCompleter {
             }
             return out;
         }
-        if (args.length == 2) {
-            String sub = args[0].toLowerCase(Locale.ROOT);
-            if (List.of("remove", "toggle", "info", "link", "unlink").contains(sub)) {
-                for (String name : fields.getZones().keySet()) {
-                    if (name.toLowerCase(Locale.ROOT).startsWith(args[1].toLowerCase(Locale.ROOT))) {
-                        out.add(name);
-                    }
+        String sub = args[0].toLowerCase(Locale.ROOT);
+        if (List.of("remove", "toggle", "info", "link", "unlink").contains(sub)) {
+            // names can have spaces: suggest the next word of every name matching what's typed so far
+            String typed = String.join(" ", Arrays.copyOfRange(args, 1, args.length)).toLowerCase(Locale.ROOT);
+            int word = args.length - 2;
+            for (String name : fields.getZones().keySet()) {
+                String[] words = name.split(" ");
+                if (name.toLowerCase(Locale.ROOT).startsWith(typed) && word < words.length) {
+                    out.add(words[word]);
                 }
             }
-            return out;
-        }
-        if (args.length == 3 && args[0].equalsIgnoreCase("toggle")) {
-            out.add("on");
-            out.add("off");
+            if (sub.equals("toggle") && args.length >= 3 && fields.exists(nameArg(Arrays.copyOf(args, args.length - 1)))) {
+                out.add("on");
+                out.add("off");
+            }
             return out;
         }
         if (args.length == 3 && args[0].equalsIgnoreCase("create")) {

@@ -44,7 +44,7 @@ public final class RedstoneListener implements Listener {
             @Override
             public void run() {
                 if (isPowered != zone.isEnabled()) {
-                    fields.setEnabled(zone, isPowered);
+                    fields.toggleZone(zone, isPowered);
                 }
             }
         }.runTask(plugin);

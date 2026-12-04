@@ -140,7 +140,12 @@ public final class LecternListener implements Listener {
             return;
         }
         boolean target = !zone.isEnabled();
-        fields.setEnabled(zone, target);
+        FieldManager.ToggleResult result = fields.toggleZone(zone, target);
+        if (result != FieldManager.ToggleResult.DONE) {
+            messages.send(player, result == FieldManager.ToggleResult.NO_POWER ? "no-power" : "switch-refused",
+                    "name", zone.getName());
+            return;
+        }
         messages.send(player, target ? "zone-raised" : "zone-lowered", "name", zone.getName());
     }
 

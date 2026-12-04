@@ -4,6 +4,7 @@ import com.tonyk.forcefield.manager.FieldManager;
 import com.tonyk.forcefield.model.FieldShape;
 import com.tonyk.forcefield.model.ForceFieldZone;
 import com.tonyk.forcefield.util.Cuboid;
+import com.tonyk.forcefield.util.GuiSkin;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
@@ -16,6 +17,7 @@ import org.bukkit.inventory.meta.ItemMeta;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Builds the single-field management GUI: a name tag to rename it, a compass
@@ -30,13 +32,14 @@ import java.util.List;
 public final class FieldDetailMenu {
 
     public static final int SIZE = 9;
-    public static final int RENAME_SLOT = 0;
-    public static final int CHANGE_OWNER_SLOT = 1;
-    public static final int COMPASS_SLOT = 2;
-    public static final int PUBLIC_SLOT = 3;
-    public static final int LEVER_SLOT = 4;
-    public static final int LECTERN_SLOT = 5;
-    public static final int BARRIER_SLOT = 6;
+    // slot 0 = GeneratorInfoIcon.SLOT (amethyst cluster, only while the RedstoneGenerator link is on)
+    public static final int RENAME_SLOT = 1;
+    public static final int CHANGE_OWNER_SLOT = 2;
+    public static final int COMPASS_SLOT = 3;
+    public static final int PUBLIC_SLOT = 4;
+    public static final int LEVER_SLOT = 5;
+    public static final int LECTERN_SLOT = 6;
+    public static final int BARRIER_SLOT = 7;
     public static final int BACK_SLOT = 8;
 
     private FieldDetailMenu() {
@@ -62,14 +65,21 @@ public final class FieldDetailMenu {
         ForceFieldZone zone = fields.getZone(zoneName);
         String title = zone != null ? zone.getName() : zoneName;
 
-        Inventory inventory = Bukkit.createInventory(holder, SIZE, Component.text(title, NamedTextColor.DARK_AQUA));
+        Inventory inventory = Bukkit.createInventory(holder, SIZE,
+                GuiSkin.title(fields.getPlugin(), title, NamedTextColor.DARK_AQUA));
         holder.setInventory(inventory);
 
-        ItemStack filler = fillerPane();
-        for (int slot = 0; slot < SIZE; slot++) {
-            inventory.setItem(slot, filler);
+        if (GuiSkin.fillerEnabled(fields.getPlugin())) {
+            ItemStack filler = fillerPane();
+            for (int slot = 0; slot < SIZE; slot++) {
+                inventory.setItem(slot, filler);
+            }
         }
 
+        List<Map<String, Object>> generators = zone != null ? fields.generatorInfo(zone) : null;
+        if (generators != null) {
+            inventory.setItem(GeneratorInfoIcon.SLOT, GeneratorInfoIcon.create(generators));
+        }
         inventory.setItem(RENAME_SLOT, renameIcon());
         if (adminView) {
             inventory.setItem(CHANGE_OWNER_SLOT, changeOwnerIcon(zone));

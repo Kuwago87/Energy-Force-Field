@@ -140,7 +140,7 @@ public final class BeaconListener implements Listener {
         try {
             zone = merged
                     ? fields.addBeaconToZone(existing, placeLoc, radius, underwater)
-                    : fields.createSphereZone(fields.generateZoneName(player), placeLoc, radius, player.getUniqueId(), player.getName(), underwater);
+                    : fields.createSphereZone(fields.generateGeneratorName(player), placeLoc, radius, player.getUniqueId(), player.getName(), underwater);
         } catch (IllegalStateException ex) {
             event.setCancelled(true);
             return;

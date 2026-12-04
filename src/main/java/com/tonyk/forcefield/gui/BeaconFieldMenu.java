@@ -2,6 +2,7 @@ package com.tonyk.forcefield.gui;
 
 import com.tonyk.forcefield.manager.FieldManager;
 import com.tonyk.forcefield.model.ForceFieldZone;
+import com.tonyk.forcefield.util.GuiSkin;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
@@ -15,6 +16,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -49,12 +51,19 @@ public final class BeaconFieldMenu {
         BeaconFieldHolder holder = new BeaconFieldHolder(zoneId, beaconLocation);
         String title = zone != null ? zone.getName() : "Force Field Generator";
 
-        Inventory inventory = Bukkit.createInventory(holder, SIZE, Component.text(title, NamedTextColor.AQUA));
+        Inventory inventory = Bukkit.createInventory(holder, SIZE, GuiSkin.title(plugin, title, NamedTextColor.AQUA));
         holder.setInventory(inventory);
 
-        ItemStack filler = fillerPane();
-        for (int slot = 0; slot < SIZE; slot++) {
-            inventory.setItem(slot, filler);
+        if (GuiSkin.fillerEnabled(plugin)) {
+            ItemStack filler = fillerPane();
+            for (int slot = 0; slot < SIZE; slot++) {
+                inventory.setItem(slot, filler);
+            }
+        }
+        // slot 0: the generator powering / wired to this beacon (only while the RedstoneGenerator link is on)
+        List<Map<String, Object>> generators = zone != null && component != null ? fields.generatorInfo(zone, component) : null;
+        if (generators != null) {
+            inventory.setItem(GeneratorInfoIcon.SLOT, GeneratorInfoIcon.create(generators));
         }
 
         boolean underwater = component != null && component.isUnderwater();
@@ -72,7 +81,7 @@ public final class BeaconFieldMenu {
         inventory.setItem(ON_OFF_SLOT, onOffIcon(component, otherBeacons));
         inventory.setItem(SMALL_SLOT, radiusIcon("Small", Material.SMALL_AMETHYST_BUD, component, small, underwater));
         inventory.setItem(MEDIUM_SLOT, radiusIcon("Medium", Material.MEDIUM_AMETHYST_BUD, component, medium, underwater));
-        inventory.setItem(LARGE_SLOT, radiusIcon("Large", Material.AMETHYST_CLUSTER, component, large, underwater));
+        inventory.setItem(LARGE_SLOT, radiusIcon("Large", Material.LARGE_AMETHYST_BUD, component, large, underwater));
         inventory.setItem(DELETE_SLOT, deleteIcon(otherBeacons > 0));
 
         return inventory;

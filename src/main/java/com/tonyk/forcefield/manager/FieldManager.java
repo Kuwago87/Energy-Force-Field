@@ -4,6 +4,8 @@ import com.tonyk.forcefield.model.FieldShape;
 import com.tonyk.forcefield.model.ForceFieldZone;
 import com.tonyk.forcefield.util.Cuboid;
 import com.tonyk.forcefield.util.EffectService;
+import com.tonyk.forcefield.util.GeneratorPowerHook;
+import com.tonyk.forcefield.util.LecternItem;
 import com.tonyk.forcefield.util.SphereFillTask;
 import com.tonyk.forcefield.util.SphereGeometry;
 import org.bukkit.Bukkit;
@@ -11,9 +13,11 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.Lectern;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitRunnable;
@@ -33,6 +37,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.logging.Level;
 
 /**
@@ -52,10 +57,33 @@ public final class FieldManager {
      * same as any other zone nobody currently online happens to own.
      */
     public static final UUID ANCIENTS_UUID = new UUID(0L, 0L);
+
+    /** fields.yml path separator - not '.', since field names may contain dots. */
+    private static final char YAML_PATH_SEPARATOR = '\u001F';
     public static final String ANCIENTS_NAME = "Ancients";
 
     private final JavaPlugin plugin;
     private final EffectService effects;
+    private final GeneratorPowerHook power;
+
+    /**
+     * What a Redstone Generator link last told a field (key = zone id for a
+     * linked lectern, component id for a linked beacon) and when. The
+     * generator re-sends it every second while running, so an entry older
+     * than DRIVE_FRESH_MS means the link is gone or its generator is
+     * switched off - the field is back to normal manual control then.
+     */
+    private record Drive(boolean on, long at, Block block) { }
+    private static final long DRIVE_FRESH_MS = 2500L;
+    private final Map<UUID, Drive> driven = new HashMap<>();
+
+    // Linked lecterns/beacons we're asking RedstoneGenerator to switch right
+    // now: its call back into applyLink only records the new state for these,
+    // and the manual toggle that asked then moves the field itself.
+    private final Set<Location> switching = new HashSet<>();
+
+    /** Outcome of a manual (lectern, remote, GUI, command) toggle. */
+    public enum ToggleResult { DONE, NO_POWER, SWITCH_REFUSED }
     private final File file;
     private final Map<String, ForceFieldZone> zones = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 
@@ -87,8 +115,372 @@ public final class FieldManager {
     public FieldManager(JavaPlugin plugin, EffectService effects) {
         this.plugin = plugin;
         this.effects = effects;
+        this.power = new GeneratorPowerHook(plugin);
+        this.power.setLinkTargets(this::isLinkTarget, this::mayLinkTarget, this::applyLink);
+        this.power.setLoadSource(this::powerDraw);
         this.file = new File(plugin.getDataFolder(), "fields.yml");
         load();
+    }
+
+    public JavaPlugin getPlugin() {
+        return plugin;
+    }
+
+    /**
+     * For the menus' amethyst info slot: the generators wired to this field
+     * (its lecterns or beacons) or covering it. Null when the RedstoneGenerator
+     * link is off - the menu then leaves the slot empty.
+     */
+    public List<Map<String, Object>> generatorInfo(ForceFieldZone zone) {
+        World world = Bukkit.getWorld(zone.getCuboid().getWorldName());
+        if (world == null) {
+            return null;
+        }
+        int[] box = powerBox(zone);
+        return power.describe(world, box[0], box[1], box[2], box[3], box[4], box[5], b -> linkedZone(b) == zone);
+    }
+
+    /** Same, for one beacon: generators wired to it (or to the field's lecterns) or covering it. */
+    public List<Map<String, Object>> generatorInfo(ForceFieldZone zone, ForceFieldZone.SphereComponent component) {
+        World world = Bukkit.getWorld(zone.getCuboid().getWorldName());
+        if (world == null) {
+            return null;
+        }
+        int x = component.getX();
+        int y = component.getY();
+        int z = component.getZ();
+        return power.describe(world, x, y, z, x, y, z,
+                b -> (b.getX() == x && b.getY() == y && b.getZ() == z && b.getType() == Material.BEACON)
+                        || zoneOfLectern(b) == zone);
+    }
+
+    /**
+     * Every raised field / beacon and the energy per second it draws, for
+     * RedstoneGenerator (power-draw in config.yml). Each entry is charged to one
+     * generator covering it - the one wired to it if any.
+     */
+    private List<Map<String, Object>> powerDraw() {
+        List<Map<String, Object>> out = new ArrayList<>();
+        double field = plugin.getConfig().getDouble("power-draw.field", 0.5);
+        double perThousand = plugin.getConfig().getDouble("power-draw.field-per-1000-blocks", 0.05);
+        int smallR = plugin.getConfig().getInt("beacon-field-radius-small", 25);
+        int mediumR = plugin.getConfig().getInt("beacon-field-radius-medium", 50);
+        for (ForceFieldZone zone : zones.values()) {
+            if (!zone.isEnabled()) {
+                continue;
+            }
+            World world = Bukkit.getWorld(zone.getCuboid().getWorldName());
+            if (world == null) {
+                continue;
+            }
+            if (zone.isSpherical()) {
+                for (ForceFieldZone.SphereComponent c : zone.getSphereComponents()) {
+                    if (!c.isEnabled()) {
+                        continue;
+                    }
+                    String size = c.getRadius() <= smallR ? "small" : c.getRadius() <= mediumR ? "medium" : "large";
+                    double load = plugin.getConfig().getDouble("power-draw.generator-" + size,
+                            size.equals("small") ? 0.75 : size.equals("medium") ? 1.0 : 1.5);
+                    int x = c.getX();
+                    int y = c.getY();
+                    int z = c.getZ();
+                    Predicate<Block> wired = b -> (b.getX() == x && b.getY() == y && b.getZ() == z
+                            && b.getType() == Material.BEACON) || zoneOfLectern(b) == zone;
+                    out.add(drawEntry(world, x, y, z, x, y, z, load, wired));
+                }
+            } else {
+                Cuboid c = zone.getCuboid();
+                double load = field + perThousand * (c.volume() / 1000.0);
+                out.add(drawEntry(world, c.getMinX(), c.getMinY(), c.getMinZ(), c.getMaxX(), c.getMaxY(), c.getMaxZ(),
+                        load, b -> linkedZone(b) == zone));
+            }
+        }
+        return out;
+    }
+
+    private static Map<String, Object> drawEntry(World world, int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
+                                                 double load, Predicate<Block> wired) {
+        Map<String, Object> m = new HashMap<>();
+        m.put("world", world);
+        m.put("minX", minX);
+        m.put("minY", minY);
+        m.put("minZ", minZ);
+        m.put("maxX", maxX);
+        m.put("maxY", maxY);
+        m.put("maxZ", maxZ);
+        m.put("load", load);
+        m.put("linkMatch", wired);
+        return m;
+    }
+
+    /** The area that needs power: a rod field's box, or the box around a bubble field's beacons. */
+    private static int[] powerBox(ForceFieldZone zone) {
+        if (zone.isSpherical() && !zone.getSphereComponents().isEmpty()) {
+            int[] b = {Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE,
+                    Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE};
+            for (ForceFieldZone.SphereComponent c : zone.getSphereComponents()) {
+                b[0] = Math.min(b[0], c.getX());
+                b[1] = Math.min(b[1], c.getY());
+                b[2] = Math.min(b[2], c.getZ());
+                b[3] = Math.max(b[3], c.getX());
+                b[4] = Math.max(b[4], c.getY());
+                b[5] = Math.max(b[5], c.getZ());
+            }
+            return b;
+        }
+        Cuboid c = zone.getCuboid();
+        return new int[]{c.getMinX(), c.getMinY(), c.getMinZ(), c.getMaxX(), c.getMaxY(), c.getMaxZ()};
+    }
+
+    /** The optional RedstoneGenerator power link (inactive when not installed or disabled in config). */
+    public GeneratorPowerHook getPowerHook() {
+        return power;
+    }
+
+    /**
+     * True if this zone may be raised as a whole right now. Always true unless
+     * the RedstoneGenerator link is active - then a rod (cuboid) field needs a
+     * running generator whose zone touches it, and a bubble field needs every
+     * one of its beacons covered by a running generator.
+     */
+    public boolean hasPower(ForceFieldZone zone) {
+        if (!power.isActive()) {
+            return true;
+        }
+        Drive zoneDrive = freshDrive(zone.getId());
+        if (zoneDrive != null) {
+            return zoneDrive.on();
+        }
+        World world = Bukkit.getWorld(zone.getCuboid().getWorldName());
+        if (world == null) {
+            return false;
+        }
+        if (zone.isSpherical()) {
+            for (ForceFieldZone.SphereComponent c : zone.getSphereComponents()) {
+                Drive d = freshDrive(c.getId());
+                if (d != null ? !d.on() : !power.isPowered(world, c.getX(), c.getY(), c.getZ())) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        Cuboid c = zone.getCuboid();
+        return power.isPowered(world, c.getMinX(), c.getMinY(), c.getMinZ(), c.getMaxX(), c.getMaxY(), c.getMaxZ());
+    }
+
+    /** True if this one beacon of a bubble field has generator power (or power isn't required). */
+    public boolean hasPower(ForceFieldZone zone, ForceFieldZone.SphereComponent component) {
+        if (!power.isActive()) {
+            return true;
+        }
+        Drive d = freshDrive(zone.getId());
+        if (d == null) {
+            d = freshDrive(component.getId());
+        }
+        if (d != null) {
+            return d.on();
+        }
+        World world = Bukkit.getWorld(zone.getCuboid().getWorldName());
+        return world != null && power.isPowered(world, component.getX(), component.getY(), component.getZ());
+    }
+
+    // ---------- Redstone Generator links (switch / control-room wiring) ----------
+
+    private Drive freshDrive(UUID id) {
+        Drive d = driven.get(id);
+        if (d == null) {
+            return null;
+        }
+        if (System.currentTimeMillis() - d.at() > DRIVE_FRESH_MS) {
+            driven.remove(id);
+            return null;
+        }
+        return d;
+    }
+
+    /**
+     * True while a running Redstone Generator link is switching this field
+     * (its lectern, or any of its beacons) - manual toggles are refused then,
+     * so the field and its switch never fight each other.
+     */
+    public boolean isGeneratorControlled(ForceFieldZone zone) {
+        if (freshDrive(zone.getId()) != null) {
+            return true;
+        }
+        for (ForceFieldZone.SphereComponent c : zone.getSphereComponents()) {
+            if (freshDrive(c.getId()) != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Same, for one beacon of a bubble field (its own link, or the whole field's lectern link). */
+    public boolean isGeneratorControlled(ForceFieldZone zone, ForceFieldZone.SphereComponent component) {
+        return freshDrive(zone.getId()) != null || freshDrive(component.getId()) != null;
+    }
+
+    private boolean linkingEnabled() {
+        return plugin.getConfig().getBoolean("redstone-generator.enabled", true);
+    }
+
+    /** The field a placed Force Field Lectern belongs to (null if it isn't one). */
+    private ForceFieldZone zoneOfLectern(Block block) {
+        if (block.getType() != Material.LECTERN || !(block.getState() instanceof Lectern lectern)) {
+            return null;
+        }
+        String raw = lectern.getPersistentDataContainer().get(LecternItem.idKey(plugin), PersistentDataType.STRING);
+        if (raw == null) {
+            return null;
+        }
+        try {
+            return getZoneById(UUID.fromString(raw));
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
+    /** The bubble field whose beacon sits at this block (null if none). */
+    private ForceFieldZone zoneOfBeacon(Block block) {
+        if (block.getType() != Material.BEACON) {
+            return null;
+        }
+        String world = block.getWorld().getName();
+        for (ForceFieldZone zone : zones.values()) {
+            if (zone.isSpherical() && zone.getCuboid().getWorldName().equals(world)
+                    && zone.findComponentAt(block.getX(), block.getY(), block.getZ()) != null) {
+                return zone;
+            }
+        }
+        return null;
+    }
+
+    private ForceFieldZone linkedZone(Block block) {
+        ForceFieldZone zone = zoneOfLectern(block);
+        return zone != null ? zone : zoneOfBeacon(block);
+    }
+
+    /** Asked by Redstone Generator: can this block be linked as a contraption? */
+    private boolean isLinkTarget(Block block) {
+        return linkingEnabled() && linkedZone(block) != null;
+    }
+
+    /** Asked by Redstone Generator: may this player link it? Only the field's owner (or an admin). */
+    private boolean mayLinkTarget(Player player, Block block) {
+        ForceFieldZone zone = linkedZone(block);
+        if (zone == null) {
+            return false;
+        }
+        boolean manage = zone.isOwnedBy(player.getUniqueId()) || player.hasPermission("forcefield.admin");
+        return manage && player.hasPermission("forcefield.modify");
+    }
+
+    /**
+     * Called by Redstone Generator for a linked lectern/beacon - once a second
+     * while its generator runs, and whenever its switch or the generator
+     * changes. A lectern switches the whole field, a beacon only its bubble.
+     */
+    private void applyLink(Block block, boolean on) {
+        if (!linkingEnabled()) {
+            return;
+        }
+        ForceFieldZone zone = zoneOfLectern(block);
+        if (zone != null) {
+            driven.put(zone.getId(), new Drive(on, System.currentTimeMillis(), block));
+            if (!switching.contains(block.getLocation())) {
+                setEnabled(zone, on);
+            }
+            return;
+        }
+        zone = zoneOfBeacon(block);
+        if (zone == null) {
+            return;
+        }
+        ForceFieldZone.SphereComponent component = zone.findComponentAt(block.getX(), block.getY(), block.getZ());
+        if (component == null) {
+            return;
+        }
+        driven.put(component.getId(), new Drive(on, System.currentTimeMillis(), block));
+        if (!switching.contains(block.getLocation())) {
+            setComponentEnabled(zone, component, on);
+        }
+    }
+
+    /** Asks RedstoneGenerator to flip the switch behind a link; the field itself is moved by the caller. */
+    private boolean requestSwitch(Drive drive, boolean on) {
+        if (drive.on() == on) {
+            return true;
+        }
+        Location loc = drive.block().getLocation();
+        switching.add(loc);
+        try {
+            return power.requestSwitch(drive.block(), on);
+        } finally {
+            switching.remove(loc);
+        }
+    }
+
+    /**
+     * A manual whole-field toggle (lectern, remote, GUI lever, command,
+     * redstone link). If the field is wired to a Redstone Generator switch,
+     * the switch is moved to match first (levers flip, button latches set),
+     * so the switch and the field always agree.
+     */
+    public ToggleResult toggleZone(ForceFieldZone zone, boolean target) {
+        if (power.isActive()) {
+            boolean ok = true;
+            Drive zoneDrive = freshDrive(zone.getId());
+            if (zoneDrive != null) {
+                ok = requestSwitch(zoneDrive, target);
+            }
+            for (ForceFieldZone.SphereComponent c : zone.getSphereComponents()) {
+                Drive d = freshDrive(c.getId());
+                if (d != null) {
+                    ok &= requestSwitch(d, target);
+                }
+            }
+            if (!ok) {
+                return ToggleResult.SWITCH_REFUSED;
+            }
+        }
+        if (target && !hasPower(zone)) {
+            return ToggleResult.NO_POWER;
+        }
+        setEnabled(zone, target);
+        return ToggleResult.DONE;
+    }
+
+    /** Same, for one beacon of a bubble field (its own beacon GUI lever). */
+    public ToggleResult toggleComponent(ForceFieldZone zone, ForceFieldZone.SphereComponent component, boolean target) {
+        if (power.isActive()) {
+            Drive d = freshDrive(component.getId());
+            Drive zoneDrive = freshDrive(zone.getId());
+            boolean ok = true;
+            if (d != null) {
+                ok = requestSwitch(d, target);
+            } else if (zoneDrive != null) {
+                // The whole field is wired through its lectern: only move that
+                // switch when this beacon is the first one up / the last one down.
+                boolean othersOn = false;
+                for (ForceFieldZone.SphereComponent c : zone.getSphereComponents()) {
+                    if (c != component && c.isEnabled()) {
+                        othersOn = true;
+                        break;
+                    }
+                }
+                if (!othersOn) {
+                    ok = requestSwitch(zoneDrive, target);
+                }
+            }
+            if (!ok) {
+                return ToggleResult.SWITCH_REFUSED;
+            }
+        }
+        if (target && !hasPower(zone, component)) {
+            return ToggleResult.NO_POWER;
+        }
+        setComponentEnabled(zone, component, target);
+        return ToggleResult.DONE;
     }
 
     public Map<String, ForceFieldZone> getZones() {
@@ -239,15 +631,34 @@ public final class FieldManager {
      * Generates a free zone name based on the player's name, e.g. "tony-1",
      * "tony-2", ... for the Create/Delete Rod's quick-create action.
      */
+    /** Name for a new rod (box) field, e.g. "Energy F.F. - Kuw-1" (naming.field in config.yml). */
     public String generateZoneName(Player player) {
-        String base = player.getName().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
-        if (base.isEmpty()) {
-            base = "field";
+        return generateName(player, plugin.getConfig().getString("naming.field", "Energy F.F. - %player%-%number%"));
+    }
+
+    /** Name for a new Force Field Generator (beacon) field, e.g. "Energy F.F. Generator - Kuw-1" (naming.generator). */
+    public String generateGeneratorName(Player player) {
+        return generateName(player, plugin.getConfig().getString("naming.generator", "Energy F.F. Generator - %player%-%number%"));
+    }
+
+    /**
+     * Fills %player% (the first 3 letters of the player's name) and %number%
+     * (the lowest number not already taken by a field with that name).
+     */
+    private String generateName(Player player, String pattern) {
+        String letters = player.getName().replaceAll("[^A-Za-z0-9]", "");
+        if (letters.isEmpty()) {
+            letters = "FF";
         }
+        letters = letters.substring(0, Math.min(3, letters.length()));
+        if (!pattern.contains("%number%")) {
+            pattern = pattern + " %number%";
+        }
+        String base = pattern.replace("%player%", letters);
         int n = 1;
         String candidate;
         do {
-            candidate = base + "-" + n;
+            candidate = base.replace("%number%", String.valueOf(n));
             n++;
         } while (exists(candidate));
         return candidate;
@@ -650,6 +1061,9 @@ public final class FieldManager {
      */
     public void setComponentEnabled(ForceFieldZone zone, ForceFieldZone.SphereComponent component, boolean targetEnabled) {
         if (!zone.isSpherical() || component.isEnabled() == targetEnabled || busySphereZones.contains(zone.getId())) {
+            return;
+        }
+        if (targetEnabled && !hasPower(zone, component)) {
             return;
         }
         World world = Bukkit.getWorld(zone.getCuboid().getWorldName());
@@ -1177,6 +1591,9 @@ public final class FieldManager {
         if (enabled == zone.isEnabled()) {
             return;
         }
+        if (enabled && !hasPower(zone)) {
+            return;
+        }
         if (enabled) {
             raise(zone);
         } else {
@@ -1357,7 +1774,16 @@ public final class FieldManager {
         if (!file.exists()) {
             return;
         }
-        YamlConfiguration yaml = YamlConfiguration.loadConfiguration(file);
+        // Field names can contain dots ("Energy F.F. - Kuw-1"), which Bukkit would
+        // otherwise read as nested sections - use a separator no name contains.
+        YamlConfiguration yaml = new YamlConfiguration();
+        yaml.options().pathSeparator(YAML_PATH_SEPARATOR);
+        try {
+            yaml.load(file);
+        } catch (IOException | org.bukkit.configuration.InvalidConfigurationException ex) {
+            plugin.getLogger().log(Level.SEVERE, "Could not read fields.yml", ex);
+            return;
+        }
         ConfigurationSection zonesSection = yaml.getConfigurationSection("zones");
         if (zonesSection == null) {
             return;
@@ -1511,6 +1937,7 @@ public final class FieldManager {
 
     public void save() {
         YamlConfiguration yaml = new YamlConfiguration();
+        yaml.options().pathSeparator(YAML_PATH_SEPARATOR);
         ConfigurationSection zonesSection = yaml.createSection("zones");
         for (ForceFieldZone zone : zones.values()) {
             ConfigurationSection z = zonesSection.createSection(zone.getName());

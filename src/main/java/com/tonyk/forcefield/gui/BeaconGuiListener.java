@@ -119,7 +119,12 @@ public final class BeaconGuiListener implements Listener {
         }
         player.closeInventory();
         boolean target = !component.isEnabled();
-        fields.setComponentEnabled(zone, component, target);
+        FieldManager.ToggleResult result = fields.toggleComponent(zone, component, target);
+        if (result != FieldManager.ToggleResult.DONE) {
+            messages.send(player, result == FieldManager.ToggleResult.NO_POWER ? "no-power" : "switch-refused",
+                    "name", zone.getName());
+            return;
+        }
         messages.send(player, target ? "zone-raised" : "zone-lowered", "name", zone.getName());
     }
 

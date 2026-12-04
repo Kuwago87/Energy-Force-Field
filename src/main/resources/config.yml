@@ -33,6 +33,77 @@
 # owning the zone (or forcefield.admin) on top of these nodes.
 # ============================================================================
 
+# ============================================================================
+# REDSTONE GENERATOR POWER (optional - only matters if the RedstoneGenerator
+# plugin is installed; ignored completely otherwise)
+# ============================================================================
+# When enabled, every force field needs a running Redstone Generator
+# (switched on, with amethyst fuel) to stay up:
+#   - Rod (box) fields need a running generator whose zone touches the field.
+#   - Bubble fields need a running generator whose zone covers each beacon.
+#   - No running generator = the field refuses to raise.
+#   - Generator runs out of fuel / is switched off / is broken = the field
+#     lowers within a second, and its owner gets a message if online.
+#
+# Switches / control rooms: a field can also be wired to a generator like any
+# contraption. Open the generator, pick "Edit continuous links" and left-click
+# one of the field's Force Field Lecterns (switches the whole field) or a
+# Force Field Generator beacon (switches just that bubble). Then use "Edit
+# control links" to hook up a lever, button or pressure plate anywhere in the
+# generator's zone. A linked field is up while the generator runs and its
+# switch is on. Its lectern, remote and GUI lever still work too - they flip
+# the switch to match (a lever shared with other contraptions moves those as
+# well). Only the field's owner (or an admin) can link it.
+# Set to false to ignore RedstoneGenerator entirely (fields need no power and
+# can't be linked).
+redstone-generator:
+  enabled: true
+
+# Energy per second each RAISED field takes from the Redstone Generator that
+# powers it (needs a RedstoneGenerator with the energy system). A shard is
+# worth 30 energy, a cluster 480. Charged to the generator wired to the field,
+# otherwise to the covering generator with the most energy.
+power-draw:
+  # a rod field: base + extra per 1000 blocks of its box
+  field: 0.5
+  field-per-1000-blocks: 0.05
+  # each raised Force Field Generator (beacon), by its size
+  generator-small: 0.75
+  generator-medium: 1.0
+  generator-large: 1.5
+
+# ============================================================================
+# MENU SKIN (resource pack)
+# ============================================================================
+# The field menu (lectern / book) and the beacon menu draw a custom window
+# from your resource pack instead of the plain chest look: the title becomes
+# a glyph from the font below (assets/eff/font/gui.json in the pack, pointing
+# at textures/gui/container/eff_force_field_generator.png). Players WITHOUT
+# the pack would see a missing-character box in the title - set enabled to
+# false if you don't push the pack to everyone.
+gui:
+  # grey glass panes in unused slots (leave off while the skin draws the slots)
+  filler: false
+  skin:
+    enabled: true
+    font: "eff:gui"
+    glyph: "\uE000"
+    # moves the glyph to the window's left edge
+    shift: "\uF808"
+    # the field's name drawn on top of the skin
+    show-name: true
+    # pixels to step back after the skin so the name starts at the left of the
+    # window (176-wide art needs 169; raise it to move the name left)
+    name-shift: 169
+    name-color: "#ffffff"
+
+# Names given to new fields automatically. %player% = the first 3 letters of
+# the owner's name, %number% = the lowest free number for that name. Existing
+# fields keep their names (rename them from their menu if you like).
+naming:
+  field: "Energy F.F. - %player%-%number%"
+  generator: "Energy F.F. Generator - %player%-%number%"
+
 # Checks GitHub Releases once on startup (and again any time an admin runs
 # /forcefield checkupdate) for a newer published version than this plugin's
 # own version: (in the header of this jar's plugin.yml). Purely informational
@@ -311,3 +382,6 @@ messages:
   link-set: "&aEnergy Force Field '&f%name%&a' is now linked to redstone at %location%."
   link-cleared: "&eEnergy Force Field '&f%name%&e' is no longer linked to redstone."
   reloaded: "&aEFF configuration and zones reloaded."
+  no-power: "&cEnergy Force Field '&f%name%&c' has no power - it needs a running Redstone Generator (with fuel) in range."
+  switch-refused: "&cCouldn't switch Energy Force Field '&f%name%&c' - its Redstone Generator is off or out of fuel, or a pressure plate is holding its switch."
+  power-lost: "&eEnergy Force Field '&f%name%&e' lost power and lowered - its Redstone Generator is out of fuel or switched off."

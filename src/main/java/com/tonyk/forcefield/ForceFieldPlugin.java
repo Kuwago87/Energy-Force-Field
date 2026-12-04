@@ -15,6 +15,7 @@ import com.tonyk.forcefield.manager.FieldManager;
 import com.tonyk.forcefield.manager.SelectionManager;
 import com.tonyk.forcefield.tasks.AmbientEffectTask;
 import com.tonyk.forcefield.tasks.EdgeOutlineTask;
+import com.tonyk.forcefield.tasks.GeneratorPowerTask;
 import com.tonyk.forcefield.util.EffectService;
 import com.tonyk.forcefield.util.Messages;
 import com.tonyk.forcefield.util.UpdateChecker;
@@ -39,6 +40,7 @@ public final class ForceFieldPlugin extends JavaPlugin {
     private SelectionManager selectionManager;
     private BukkitTask ambientTask;
     private BukkitTask edgeOutlineTask;
+    private BukkitTask powerTask;
     private Metrics metrics;
     private UpdateChecker updateChecker;
 
@@ -46,6 +48,10 @@ public final class ForceFieldPlugin extends JavaPlugin {
     public void onEnable() {
         saveDefaultConfig();
         migrateUpdateCheckConfig();
+        migrateRedstoneGeneratorConfig();
+        migrateGuiSkinConfig();
+        migrateNamingConfig();
+        migratePowerDrawConfig();
 
         this.metrics = new Metrics(this, BSTATS_PLUGIN_ID);
 
@@ -97,6 +103,14 @@ public final class ForceFieldPlugin extends JavaPlugin {
         long edgeInterval = Math.max(1, getConfig().getLong("edge-outline-interval-ticks", 4));
         edgeOutlineTask = new EdgeOutlineTask(this, fieldManager, effects).runTaskTimer(this, edgeInterval, edgeInterval);
 
+        // Optional RedstoneGenerator link: checks once a second (does nothing
+        // when RedstoneGenerator isn't installed or the link is turned off).
+        powerTask = new GeneratorPowerTask(fieldManager, messages).runTaskTimer(this, 20L, 20L);
+        if (fieldManager.getPowerHook().isActive()) {
+            getLogger().info("RedstoneGenerator found - force fields need a running generator for power "
+                    + "(set redstone-generator.enabled: false in config.yml to turn this off).");
+        }
+
         getLogger().info("EFF enabled - " + fieldManager.getZones().size() + " zone(s) loaded.");
 
         updateChecker.checkOnStartup();
@@ -146,6 +160,129 @@ public final class ForceFieldPlugin extends JavaPlugin {
         reloadConfig();
     }
 
+    /**
+     * Same idea as {@link #migrateUpdateCheckConfig()}: an existing
+     * config.yml from before the RedstoneGenerator link won't have its
+     * on/off switch, so append just that section (leaving every comment and
+     * setting already in the file untouched) so admins can find it.
+     */
+    private void migrateRedstoneGeneratorConfig() {
+        if (getConfig().isSet("redstone-generator.enabled")) {
+            return;
+        }
+        File configFile = new File(getDataFolder(), "config.yml");
+        if (!configFile.isFile()) {
+            return;
+        }
+        String nl = System.lineSeparator();
+        try (FileWriter writer = new FileWriter(configFile, true)) {
+            writer.write(nl);
+            writer.write("# --- Added automatically by an EFF update ---" + nl);
+            writer.write("# RedstoneGenerator link: when the RedstoneGenerator plugin is installed, every" + nl);
+            writer.write("# force field needs a running generator (switched on, with fuel) whose zone" + nl);
+            writer.write("# covers it. No fuel = the field won't raise; running out = it lowers." + nl);
+            writer.write("# Set to false to ignore RedstoneGenerator (fields need no power)." + nl);
+            writer.write("redstone-generator:" + nl);
+            writer.write("  enabled: true" + nl);
+        } catch (IOException ex) {
+            getLogger().log(Level.WARNING, "Could not add the redstone-generator setting to config.yml - it "
+                    + "still works with the in-memory default (enabled), but won't show up in the file.", ex);
+            return;
+        }
+        reloadConfig();
+    }
+
+    /** Same idea again for the menu skin settings (gui.*) added with the resource pack skin. */
+    private void migrateGuiSkinConfig() {
+        if (getConfig().isSet("gui")) {
+            return;
+        }
+        File configFile = new File(getDataFolder(), "config.yml");
+        if (!configFile.isFile()) {
+            return;
+        }
+        String nl = System.lineSeparator();
+        try (FileWriter writer = new FileWriter(configFile, true)) {
+            writer.write(nl);
+            writer.write("# --- Added automatically by an EFF update ---" + nl);
+            writer.write("# Menu skin from the resource pack (assets/eff/font/gui.json). Players without" + nl);
+            writer.write("# the pack see a missing-character box in the menu title - set enabled: false" + nl);
+            writer.write("# if you don't push the pack to everyone." + nl);
+            writer.write("gui:" + nl);
+            writer.write("  filler: false" + nl);
+            writer.write("  skin:" + nl);
+            writer.write("    enabled: true" + nl);
+            writer.write("    font: \"eff:gui\"" + nl);
+            writer.write("    glyph: \"\\uE000\"" + nl);
+            writer.write("    shift: \"\\uF808\"" + nl);
+            writer.write("    show-name: true" + nl);
+            writer.write("    name-shift: 169" + nl);
+            writer.write("    name-color: \"#ffffff\"" + nl);
+        } catch (IOException ex) {
+            getLogger().log(Level.WARNING, "Could not add the gui skin settings to config.yml - they still "
+                    + "work with the in-memory defaults, but won't show up in the file.", ex);
+            return;
+        }
+        reloadConfig();
+    }
+
+    /** Same idea for the automatic field names (naming.*). */
+    /** Same again for the power-draw settings (energy load on RedstoneGenerator). */
+    private void migratePowerDrawConfig() {
+        if (getConfig().isSet("power-draw")) {
+            return;
+        }
+        File configFile = new File(getDataFolder(), "config.yml");
+        if (!configFile.isFile()) {
+            return;
+        }
+        String nl = System.lineSeparator();
+        try (FileWriter writer = new FileWriter(configFile, true)) {
+            writer.write(nl);
+            writer.write("# --- Added automatically by an EFF update ---" + nl);
+            writer.write("# Energy per second each RAISED field takes from its Redstone Generator" + nl);
+            writer.write("# (a shard is worth 30 energy, a cluster 480)." + nl);
+            writer.write("power-draw:" + nl);
+            writer.write("  # a rod field: base + extra per 1000 blocks of its box" + nl);
+            writer.write("  field: 0.5" + nl);
+            writer.write("  field-per-1000-blocks: 0.05" + nl);
+            writer.write("  # each raised Force Field Generator (beacon), by its size" + nl);
+            writer.write("  generator-small: 0.75" + nl);
+            writer.write("  generator-medium: 1.0" + nl);
+            writer.write("  generator-large: 1.5" + nl);
+        } catch (IOException ex) {
+            getLogger().log(Level.WARNING, "Could not add the power-draw settings to config.yml - the defaults "
+                    + "still apply.", ex);
+            return;
+        }
+        reloadConfig();
+    }
+
+    private void migrateNamingConfig() {
+        if (getConfig().isSet("naming")) {
+            return;
+        }
+        File configFile = new File(getDataFolder(), "config.yml");
+        if (!configFile.isFile()) {
+            return;
+        }
+        String nl = System.lineSeparator();
+        try (FileWriter writer = new FileWriter(configFile, true)) {
+            writer.write(nl);
+            writer.write("# --- Added automatically by an EFF update ---" + nl);
+            writer.write("# Names given to new fields. %player% = first 3 letters of the owner's name," + nl);
+            writer.write("# %number% = the lowest free number. Existing fields keep their names." + nl);
+            writer.write("naming:" + nl);
+            writer.write("  field: \"Energy F.F. - %player%-%number%\"" + nl);
+            writer.write("  generator: \"Energy F.F. Generator - %player%-%number%\"" + nl);
+        } catch (IOException ex) {
+            getLogger().log(Level.WARNING, "Could not add the naming settings to config.yml - they still "
+                    + "work with the in-memory defaults, but won't show up in the file.", ex);
+            return;
+        }
+        reloadConfig();
+    }
+
     @Override
     public void onDisable() {
         if (ambientTask != null) {
@@ -153,6 +290,9 @@ public final class ForceFieldPlugin extends JavaPlugin {
         }
         if (edgeOutlineTask != null) {
             edgeOutlineTask.cancel();
+        }
+        if (powerTask != null) {
+            powerTask.cancel();
         }
         if (fieldManager != null) {
             fieldManager.save();

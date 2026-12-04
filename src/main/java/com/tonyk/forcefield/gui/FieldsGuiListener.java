@@ -308,7 +308,12 @@ public final class FieldsGuiListener implements Listener {
                 return;
             }
             boolean target = !zone.isEnabled();
-            fields.setEnabled(zone, target);
+            FieldManager.ToggleResult result = fields.toggleZone(zone, target);
+            if (result != FieldManager.ToggleResult.DONE) {
+                messages.send(player, result == FieldManager.ToggleResult.NO_POWER ? "no-power" : "switch-refused",
+                        "name", zone.getName());
+                return;
+            }
             messages.send(player, target ? "zone-raised" : "zone-lowered", "name", zone.getName());
             openDetail(player, zone.getName(), holder.getReturnPage(), adminView, categoryFilter);
         } else if (slot == FieldDetailMenu.LECTERN_SLOT) {
@@ -352,8 +357,8 @@ public final class FieldsGuiListener implements Listener {
             player.sendMessage(Component.text("Names must be 1-32 characters. Nothing was renamed.", NamedTextColor.RED));
             return;
         }
-        if (!newName.matches("[A-Za-z0-9_-]+")) {
-            player.sendMessage(Component.text("Names can only use letters, numbers, - and _. Nothing was renamed.", NamedTextColor.RED));
+        if (!newName.matches("[A-Za-z0-9_.\\- ]+") || !newName.equals(newName.trim()) || newName.contains("  ")) {
+            player.sendMessage(Component.text("Names can only use letters, numbers, spaces, dots, - and _. Nothing was renamed.", NamedTextColor.RED));
             return;
         }
 

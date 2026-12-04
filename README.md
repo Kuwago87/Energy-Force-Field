@@ -12,8 +12,11 @@ https://modrinth.com/plugin/energy-force-field
 
 ## Requirements
 
-- Paper (or a Paper fork) for Minecraft / Paper API **26.2** (what used to
-  be called "1.26.2")
+- Paper (or a Paper fork) for Minecraft / Paper API **26.2** or newer (what
+  used to be called "1.26.2") - tested on 26.3
+- Optional: [RedstoneGenerator](#redstone-generator-power-optional) - fields
+  then need generator power, and can be wired to its switches
+- Optional: the UD Refined resource pack for the [menu skin](#menu-skin-resource-pack)
 - JDK 25 to build
 - Maven 3.9+
 
@@ -23,7 +26,7 @@ https://modrinth.com/plugin/energy-force-field
 mvn clean package
 ```
 
-The compiled plugin jar will be at `target/EFF-1.0.0.jar`. Drop it into
+The compiled plugin jar will be at `target/EFF-1.4.0.jar`. Drop it into
 your server's `plugins/` folder and (re)start the server.
 
 ## Quick start (GUI)
@@ -48,8 +51,9 @@ your server's `plugins/` folder and (re)start the server.
    Rod by default) in the empty space you're aiming at - it stays there,
    visible, so you can see exactly where the corner will be. Right-click
    again to mark corner 2 the same way. With both rods down, right-click
-   *either rod* to build the field (auto-named after you, e.g. `tony-1`,
-   `tony-2`, ...) - both rods disappear and you're handed 2 **Force Field
+   *either rod* to build the field (auto-named after you, e.g.
+   `Energy F.F. - Ton-1`, `Energy F.F. - Ton-2`, ... - see
+   [Field names](#field-names)) - both rods disappear and you're handed 2 **Force Field
    Lecterns** linked to it, see
    [Lecterns](#lecterns-the-physical-onoff-switch) below.
    <br><br>
@@ -81,6 +85,7 @@ your server's `plugins/` folder and (re)start the server.
 
    | Item | Tag | Does |
    |---|---|---|
+   | Amethyst Cluster | Redstone Generator | First slot, only with [RedstoneGenerator](#redstone-generator-power-optional): the generator powering or wired to this field - status, energy, load, time left, location, switch state |
    | Name Tag | Rename | Prompts you to type a new name for that field in chat |
    | Compass | Location | Shows the field's world/coordinates and points your compass at it |
    | Oak Door | Access: Public/Private | Toggles whether anyone can flip this field with its lecterns, or just you/admins |
@@ -91,8 +96,8 @@ your server's `plugins/` folder and (re)start the server.
 
    Clicking **Rename** closes the menu and asks you to type the new name
    in chat (or `cancel`) within 30 seconds by default. Names must be 1-32
-   characters, letters/numbers/`-`/`_` only, and not already used by
-   another field.
+   characters - letters, numbers, spaces, dots, `-` and `_` (no leading,
+   trailing or double spaces) - and not already used by another field.
 
    Everything here is generated fresh each time you open it, so it's
    always current.
@@ -341,6 +346,9 @@ for naming a field explicitly, or managing fields you don't own.
 | `reload` | Reload config.yml and fields.yml from disk |
 | `checkupdate` | Check GitHub for a newer published release right now |
 
+Names can contain spaces (`/ff toggle Energy F.F. - Ton-1 on`) - Tab
+completes them one word at a time.
+
 Selections over `max-volume-without-confirm` blocks (5000 by default)
 require `/forcefield create <name> confirm`; the rod's quick-create is
 always capped at this size with no override, as a safety net.
@@ -380,6 +388,88 @@ reformat anything else already in your config.
 button, or any other redstone-emitting block with the rod, and the zone
 will automatically raise when it's powered and lower when it isn't -
 handy for a sci-fi control panel next to the door.
+
+## Field names
+
+New fields are named automatically from the owner's name:
+
+| Created with | Name (player `Tony`) |
+|---|---|
+| Rod (box field) | `Energy F.F. - Ton-1`, `Energy F.F. - Ton-2`, ... |
+| Force Field Generator (beacon) | `Energy F.F. Generator - Ton-1`, ... |
+
+`%player%` is the first 3 letters of the owner's name and `%number%` the
+lowest number not in use, so a deleted field's number is reused. Change the
+patterns in config.yml:
+
+```yaml
+naming:
+  field: "Energy F.F. - %player%-%number%"
+  generator: "Energy F.F. Generator - %player%-%number%"
+```
+
+Existing fields keep their names. Names with dots are stored safely in
+fields.yml (it uses its own internal path separator).
+
+## Redstone Generator power (optional)
+
+When the **RedstoneGenerator** plugin is installed
+(soft dependency - EFF runs fine without it), fields need power:
+
+- A field can only be raised while a **running generator** (switched on, with
+  fuel) has a zone that covers it - otherwise you get a "no power" message.
+- If its generator is switched off or runs out of fuel, a raised field
+  **lowers by itself** and the owner is told.
+- **Energy load**: every raised field draws energy per second from the
+  generator that powers it (the one wired to it first, otherwise the covering
+  generator with the most energy). Lowered fields cost nothing.
+
+  | Raised | Energy / second (`power-draw.*`) |
+  |---|---|
+  | Rod field | `field` (0.5) + `field-per-1000-blocks` (0.05) per 1000 blocks of its box |
+  | Beacon, small / medium / large | `generator-small` (0.75) / `generator-medium` (1.0) / `generator-large` (1.5) |
+
+- **Switches / contraptions**: a field's lectern (the whole field) or a
+  beacon (just that bubble) can be linked to a generator as a contraption,
+  then switched by a lever, button, pressure plate or observer in a control
+  room - RedstoneGenerator's *Edit continuous links* / *Edit control links*.
+  Only the field's owner or an admin (with `forcefield.modify`) can link it.
+- **Two-way sync**: toggling a wired field by hand (lectern, remote, menu
+  lever, command) moves its switch to match. It's refused when the generator
+  is off or a pressure plate is held down.
+- The field menus show the powering generator in their **first slot**
+  (amethyst cluster): running / off / out of fuel, energy, load, time left,
+  location and switch state.
+
+Turn the whole link off with:
+
+```yaml
+redstone-generator:
+  enabled: false
+```
+
+## Menu skin (resource pack)
+
+The field menu and the beacon menu can draw a custom window from your
+resource pack (`assets/eff/font/gui.json` pointing at
+`textures/gui/container/eff_force_field_generator.png`, 176-wide 1x art on a
+256x256 canvas). The window title becomes a glyph from that font with the
+field's name on top. Players **without** the pack see a missing-character box
+in the title, so push the pack to everyone (server.properties
+`resource-pack=`) or turn it off:
+
+```yaml
+gui:
+  filler: false        # grey panes in empty slots (off while the skin draws them)
+  skin:
+    enabled: true
+    font: "eff:gui"
+    glyph: "\uE000"
+    shift: "\uF808"   # moves the art to the window's left edge
+    show-name: true
+    name-shift: 169    # steps back so the name starts at the left
+    name-color: "#ffffff"
+```
 
 ## Permissions
 
@@ -438,6 +528,10 @@ don't own unless it's public or they're an admin.
 - `effects.*` - particle/sound names for activation, deactivation, ambient shimmer, edge outline, and resist feedback (defaults to the crackling `SCULK_CHARGE_POP` particle throughout). Each one is validated on startup and falls back to a safe default (with a console warning) if your server doesn't recognize it - the plugin will never fail to load because of a bad effect name.
 - **Custom-colored particles**: set any `effects.*-particle` key (or `beacon-beam-particle`) to `DUST` and its matching `*-particle-color` (hex RGB, e.g. `"3399FF"`) / `*-particle-size` keys take over - any exact color, no resource pack needed. `edge-particle` is separate from `ambient-particle` specifically so the wireframe (see below) can be a different, usually brighter, color than the hazier face shimmer.
 - **A sci-fi holographic-containment look** (a glowing wireframe cage around a translucent energy wall) is achievable purely through config: set `wall-particle`, `ambient-particle`, and `edge-particle` all to `DUST`, give `edge-particle-color` something bright like white or cyan (`"AEEFFF"`) and `ambient-particle-color` a softer, saturated color like blue (`"3399FF"`), and raise `ambient-particle-count` for a denser haze. It reads best on a **rod (cuboid) field**, since its wall is already invisible (`BARRIER`) - the only thing visible is the glowing edges and the particle veil, rather than a solid glass panel getting in the way.
+- `redstone-generator.enabled` - use RedstoneGenerator power when it's installed (see [Redstone Generator power](#redstone-generator-power-optional))
+- `power-draw.*` - energy per second raised fields take from their generator
+- `naming.field` / `naming.generator` - name patterns for new fields (see [Field names](#field-names))
+- `gui.*` - the resource pack menu skin (see [Menu skin](#menu-skin-resource-pack))
 - `messages.*` - every player-facing message, with `&`-style colour codes and `%placeholder%` substitution
 
 ## Notes
@@ -458,6 +552,21 @@ don't own unless it's public or they're an admin.
   designed.
 - Zones persist in `plugins/EFF/fields.yml`, including owner, which
   blocks to restore, and any redstone link, so they survive restarts.
+
+## Changes in 1.4.0
+
+- **RedstoneGenerator power** (optional soft dependency): fields need a
+  running generator, lower when it stops, and draw energy while raised.
+- **Switch linking**: lecterns and beacons can be wired to RedstoneGenerator
+  switches (control rooms, contraptions), with two-way sync when a wired
+  field is toggled by hand.
+- **Menus**: redesigned field and beacon menus with a generator info slot
+  (amethyst cluster) and an optional resource pack skin; the beacon menu's
+  Large size icon is now a large amethyst bud.
+- **Field names**: new `Energy F.F. - Ton-1` / `Energy F.F. Generator - Ton-1`
+  scheme (configurable); names may contain spaces and dots, in commands too.
+- Existing config.yml files get the new sections (`redstone-generator`,
+  `power-draw`, `gui`, `naming`) added automatically.
 
 ## Metrics (bStats)
 
