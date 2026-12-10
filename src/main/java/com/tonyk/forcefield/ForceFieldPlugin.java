@@ -31,6 +31,43 @@ import java.util.logging.Level;
 
 public final class ForceFieldPlugin extends JavaPlugin {
 
+    /**
+     * API for the CustomBlocks menu (looked up by name, no compile dependency): this plugin's items
+     * that this player may use - the same ones the /eff tools menu shows them.
+     */
+    public java.util.List<org.bukkit.inventory.ItemStack> customItems(org.bukkit.entity.Player viewer) {
+        java.util.List<org.bukkit.inventory.ItemStack> out = new java.util.ArrayList<>();
+        if (viewer == null || viewer.hasPermission("forcefield.tool.beacon")) {
+            out.add(com.tonyk.forcefield.util.BeaconItem.create(this));
+        }
+        if (viewer == null || viewer.hasPermission("forcefield.tool.rod")) {
+            out.add(com.tonyk.forcefield.util.WandItem.create(this));
+        }
+        if (viewer == null || viewer.hasPermission("forcefield.tool.crystal")) {
+            out.add(com.tonyk.forcefield.util.OnOffCrystal.create(this));
+        }
+        if (viewer == null || viewer.hasPermission("forcefield.tool.book")) {
+            out.add(com.tonyk.forcefield.util.BookItem.create(this));
+        }
+        if (viewer == null || viewer.hasPermission("forcefield.admin")) {
+            out.add(com.tonyk.forcefield.util.AdminBookItem.create(this));
+        }
+        return out;
+    }
+
+    /**
+     * API for Aethieus Core (looked up by name, no compile dependency): the skin for this block - EFF's
+     * force field lecterns get the "eff_lectern" model from the Aethieus resource pack.
+     */
+    public String blockSkin(org.bukkit.block.Block block) {
+        if (block.getType() != org.bukkit.Material.LECTERN
+                || !(block.getState(false) instanceof org.bukkit.block.Lectern lectern)) {
+            return null;
+        }
+        return lectern.getPersistentDataContainer().has(com.tonyk.forcefield.util.LecternItem.idKey(this),
+                org.bukkit.persistence.PersistentDataType.STRING) ? "eff_lectern" : null;
+    }
+
     /** bStats plugin id: https://bstats.org/plugin/bukkit/EFF/33044 */
     private static final int BSTATS_PLUGIN_ID = 33044;
 
@@ -92,7 +129,9 @@ public final class ForceFieldPlugin extends JavaPlugin {
 
         PluginCommand toolsCommand = getCommand("eff_tools");
         if (toolsCommand != null) {
-            toolsCommand.setExecutor(new ToolsCommand(this, messages));
+            ToolsCommand tools = new ToolsCommand(this, messages);
+            toolsCommand.setExecutor(tools);
+            toolsCommand.setTabCompleter(tools);
         } else {
             getLogger().severe("Could not register the /eff_tools command - is plugin.yml intact?");
         }
@@ -295,7 +334,7 @@ public final class ForceFieldPlugin extends JavaPlugin {
             powerTask.cancel();
         }
         if (fieldManager != null) {
-            fieldManager.save();
+            fieldManager.saveNow();
         }
         if (metrics != null) {
             metrics.shutdown();

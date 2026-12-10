@@ -3,6 +3,8 @@ package com.tonyk.forcefield.gui;
 import com.tonyk.forcefield.manager.FieldManager;
 import com.tonyk.forcefield.model.ForceFieldZone;
 import com.tonyk.forcefield.util.GuiSkin;
+import com.tonyk.forcefield.util.LimitBypass;
+import org.bukkit.entity.Player;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
@@ -44,6 +46,12 @@ public final class BeaconFieldMenu {
     }
 
     public static Inventory create(JavaPlugin plugin, FieldManager fields, UUID zoneId, Location beaconLocation) {
+        return create(plugin, fields, zoneId, beaconLocation, null);
+    }
+
+    /** Same, for this viewer: an op using /eff bypass sees the full sizes on an underwater beacon. */
+    public static Inventory create(JavaPlugin plugin, FieldManager fields, UUID zoneId, Location beaconLocation, Player viewer) {
+        boolean uncapped = viewer != null && LimitBypass.isOn(plugin, viewer);
         ForceFieldZone zone = fields.getZoneById(zoneId);
         ForceFieldZone.SphereComponent component = zone != null
                 ? zone.findComponentAt(beaconLocation.getBlockX(), beaconLocation.getBlockY(), beaconLocation.getBlockZ())
@@ -66,7 +74,7 @@ public final class BeaconFieldMenu {
             inventory.setItem(GeneratorInfoIcon.SLOT, GeneratorInfoIcon.create(generators));
         }
 
-        boolean underwater = component != null && component.isUnderwater();
+        boolean underwater = component != null && component.isUnderwater() && !uncapped;
         int cap = fields.underwaterMaxRadius();
         int small = radiusConfig(plugin, "beacon-field-radius-small", 50);
         int medium = radiusConfig(plugin, "beacon-field-radius-medium", 150);

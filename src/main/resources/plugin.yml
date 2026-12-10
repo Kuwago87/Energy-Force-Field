@@ -1,12 +1,12 @@
 name: EFF
-version: '1.4.0'
+version: '1.5.0'
 main: com.tonyk.forcefield.ForceFieldPlugin
 description: Energy Force Field (EFF) - Star Trek style shield barriers with an in-game GUI.
 author: Tony
 prefix: EFF
 api-version: '26.2'
 load: POSTWORLD
-softdepend: [RedstoneGenerator]
+softdepend: [RedstoneGenerator, AethieusCore]
 
 commands:
   forcefield:
@@ -26,7 +26,9 @@ commands:
     permission: forcefield.use
   eff_tools:
     description: Open the Energy Force Field Tools GUI
-    usage: /eff_tools
+    usage: |
+      /eff_tools
+      /eff bypass  (ops: ignore the Force Field Generator limit for yourself)
     aliases: [eff, efftools]
     permission: forcefield.use
 

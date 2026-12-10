@@ -2,6 +2,7 @@ package com.tonyk.forcefield.gui;
 
 import com.tonyk.forcefield.manager.FieldManager;
 import com.tonyk.forcefield.model.ForceFieldZone;
+import com.tonyk.forcefield.util.LimitBypass;
 import com.tonyk.forcefield.util.Messages;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -168,12 +169,13 @@ public final class BeaconGuiListener implements Listener {
         // here - compute the actual value it'll end up at too, so the
         // "resized to" message and the no-op check below both reflect what
         // really happens instead of what was clicked.
-        int effectiveRadius = component.isUnderwater() ? Math.min(radius, fields.underwaterMaxRadius()) : radius;
+        boolean uncapped = LimitBypass.isOn(plugin, player);
+        int effectiveRadius = component.isUnderwater() && !uncapped ? Math.min(radius, fields.underwaterMaxRadius()) : radius;
         if (component.getRadius() == effectiveRadius) {
             return;
         }
         boolean wasEnabled = component.isEnabled();
-        fields.setComponentRadius(zone, component, radius);
+        fields.setComponentRadius(zone, component, radius, uncapped);
         messages.send(player, "beacon-field-resized", "name", zone.getName(), "radius", String.valueOf(effectiveRadius));
         if (wasEnabled) {
             player.sendMessage(Component.text("This beacon's bubble is adjusting to its new size now - no need to turn it back on.", NamedTextColor.GRAY));
@@ -191,7 +193,7 @@ public final class BeaconGuiListener implements Listener {
         if (player.getOpenInventory().getTopInventory() != openInventory) {
             return;
         }
-        Inventory fresh = BeaconFieldMenu.create(plugin, fields, holder.getZoneId(), holder.getBeaconLocation());
+        Inventory fresh = BeaconFieldMenu.create(plugin, fields, holder.getZoneId(), holder.getBeaconLocation(), player);
         for (int slot = 0; slot < BeaconFieldMenu.SIZE; slot++) {
             openInventory.setItem(slot, fresh.getItem(slot));
         }

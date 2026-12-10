@@ -18,13 +18,14 @@ public final class GuiSkin {
     private GuiSkin() {
     }
 
+    /** On when gui.skin.enabled is true and Aethieus Core sends players the resource pack. */
     public static boolean enabled(JavaPlugin plugin) {
-        return plugin.getConfig().getBoolean("gui.skin.enabled", true);
+        return plugin.getConfig().getBoolean("gui.skin.enabled", true) && AethieusCore.packActive();
     }
 
-    /** Grey glass panes in unused slots - off while the skin draws its own slots. */
+    /** Grey glass panes in unused slots - always without the skin, gui.filler while the skin draws its own slots. */
     public static boolean fillerEnabled(JavaPlugin plugin) {
-        return plugin.getConfig().getBoolean("gui.filler", !enabled(plugin));
+        return !enabled(plugin) || plugin.getConfig().getBoolean("gui.filler", false);
     }
 
     /** The menu title: just the name without a skin, otherwise skin glyph + name on top. */

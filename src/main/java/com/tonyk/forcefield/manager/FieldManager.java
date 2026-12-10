@@ -25,6 +25,9 @@ import org.bukkit.util.Vector;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -37,6 +40,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 import java.util.logging.Level;
 
@@ -602,6 +609,38 @@ public final class FieldManager {
      * (adding a new component) instead of creating a brand new one. Only
      * ever matches the placer's own zones, never another player's.
      */
+    /**
+     * The player's own spherical zone that a new bubble of {@code radius} at
+     * {@code loc} would overlap (closest beacon wins), or null - so a beacon
+     * placed just outside an existing bubble still joins it when the two
+     * bubbles would touch.
+     */
+    public ForceFieldZone findOwnedSphereZoneOverlapping(UUID uuid, Location loc, int radius) {
+        World world = loc.getWorld();
+        if (world == null) {
+            return null;
+        }
+        ForceFieldZone best = null;
+        double bestDist = Double.MAX_VALUE;
+        for (ForceFieldZone zone : zones.values()) {
+            if (!zone.isSpherical() || !zone.isOwnedBy(uuid)
+                    || !world.getName().equals(zone.getCuboid().getWorldName())) {
+                continue;
+            }
+            for (ForceFieldZone.SphereComponent c : zone.getSphereComponents()) {
+                double dx = loc.getBlockX() - c.getX();
+                double dy = loc.getBlockY() - c.getY();
+                double dz = loc.getBlockZ() - c.getZ();
+                double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+                if (dist < c.getRadius() + radius && dist < bestDist) {
+                    best = zone;
+                    bestDist = dist;
+                }
+            }
+        }
+        return best;
+    }
+
     public ForceFieldZone findOwnedSphereZoneContaining(UUID uuid, Location loc) {
         World world = loc.getWorld();
         if (world == null) {
@@ -887,21 +926,31 @@ public final class FieldManager {
      * The interior volume actually drained right now - the union of every
      * currently-raised <b>underwater</b> component's own solid interior. A
      * non-underwater component (or a disabled one) contributes nothing here.
-     * Deliberately shrunk 2 blocks in from each component's own radius so
-     * this can never overlap the shell itself - snapshotting or draining a
-     * point that's still genuinely part of a live shell would fight with the
-     * shell fill/restore machinery (the same class of problem fixed for the
-     * live-resize baseline capture).
+     * It's everything inside the glass, right up to it: the full ball of each
+     * component minus every point of the live shell (draining a point that's
+     * part of the shell would fight with the shell fill/restore machinery).
+     * It used to stop 2 blocks short of the radius, which left a 1-block
+     * layer of water just inside the glass that poured down into the dry
+     * inside of the bubble.
      */
     private int[][] interiorOffsetsOfEnabled(ForceFieldZone zone) {
         Set<String> seen = new HashSet<>();
         List<int[]> points = new ArrayList<>();
+        boolean anyUnderwater = false;
+        for (ForceFieldZone.SphereComponent c : zone.getSphereComponents()) {
+            if (c.isEnabled() && c.isUnderwater()) {
+                anyUnderwater = true;
+                break;
+            }
+        }
+        if (anyUnderwater) {
+            seen.addAll(toKeySet(combinedShellOfEnabled(zone))); // the glass itself is never drained
+        }
         for (ForceFieldZone.SphereComponent c : zone.getSphereComponents()) {
             if (!c.isEnabled() || !c.isUnderwater()) {
                 continue;
             }
-            int interiorRadius = Math.max(0, c.getRadius() - 2);
-            for (int[] o : SphereGeometry.solidBallOffsets(interiorRadius)) {
+            for (int[] o : SphereGeometry.solidBallOffsets(c.getRadius())) {
                 int wx = c.getX() + o[0];
                 int wy = c.getY() + o[1];
                 int wz = c.getZ() + o[2];
@@ -980,28 +1029,48 @@ public final class FieldManager {
         return count == points.length ? points : Arrays.copyOf(points, count);
     }
 
+    /**
+     * Puts one bubble block back to what was there before the field went up -
+     * but only if it's still something the field itself put there: its glass,
+     * air (a drained spot) or water / kelp / seagrass. Anything else is a
+     * block a player placed while the bubble was up, and it's kept: an
+     * underwater bubble refills the water around it instead of over it.
+     * {@code airIfUnknown}: a shell point with no saved state becomes air
+     * (the glass goes away); an interior point with none is left alone.
+     */
+    private static void restoreSphereBlock(Block block, String dataString, Material shell, boolean airIfUnknown) {
+        Material now = block.getType();
+        if (!now.isAir() && now != shell && !isDrainable(now)) {
+            return;
+        }
+        if (dataString == null) {
+            if (airIfUnknown) {
+                block.setType(Material.AIR, false);
+            }
+            return;
+        }
+        try {
+            block.setBlockData(Bukkit.createBlockData(dataString), false);
+        } catch (IllegalArgumentException ex) {
+            if (airIfUnknown) {
+                block.setType(Material.AIR, false);
+            }
+        }
+    }
+
     /** Restores every point in {@code oldShell} that isn't part of {@code newKeys} back to its baseline. */
     private void restoreDroppedShellPoints(ForceFieldZone zone, World world, int[][] oldShell, Set<String> newKeys) {
         if (oldShell == null) {
             return;
         }
         Map<String, String> baseline = zone.getBaseline();
+        Material shell = sphereShellMaterial();
         for (int[] p : oldShell) {
             String key = ForceFieldZone.key(p[0], p[1], p[2]);
             if (newKeys.contains(key)) {
                 continue;
             }
-            Block block = world.getBlockAt(p[0], p[1], p[2]);
-            String dataString = baseline.get(key);
-            if (dataString != null) {
-                try {
-                    block.setBlockData(Bukkit.createBlockData(dataString), false);
-                } catch (IllegalArgumentException ex) {
-                    block.setType(Material.AIR, false);
-                }
-            } else {
-                block.setType(Material.AIR, false);
-            }
+            restoreSphereBlock(world.getBlockAt(p[0], p[1], p[2]), baseline.get(key), shell, true);
         }
     }
 
@@ -1013,26 +1082,19 @@ public final class FieldManager {
      * whatever baseline was captured for it - an untracked point is left
      * alone, since that just means nothing was ever drained there.
      */
-    private void refillDroppedInteriorPoints(ForceFieldZone zone, World world, int[][] oldInterior, Set<String> newKeys) {
+    private void refillDroppedInteriorPoints(ForceFieldZone zone, World world, int[][] oldInterior, Set<String> newKeys,
+                                             Set<String> liveShellKeys) {
         if (oldInterior == null) {
             return;
         }
         Map<String, String> baseline = zone.getBaseline();
+        Material shell = sphereShellMaterial();
         for (int[] p : oldInterior) {
             String key = ForceFieldZone.key(p[0], p[1], p[2]);
-            if (newKeys.contains(key)) {
+            if (newKeys.contains(key) || liveShellKeys.contains(key)) {
                 continue;
             }
-            String dataString = baseline.get(key);
-            if (dataString == null) {
-                continue;
-            }
-            Block block = world.getBlockAt(p[0], p[1], p[2]);
-            try {
-                block.setBlockData(Bukkit.createBlockData(dataString), false);
-            } catch (IllegalArgumentException ignored) {
-                // Corrupt stored data - leave the block as-is rather than guess.
-            }
+            restoreSphereBlock(world.getBlockAt(p[0], p[1], p[2]), baseline.get(key), shell, false);
         }
     }
 
@@ -1120,7 +1182,7 @@ public final class FieldManager {
 
             int[][][] interiorDiff = diffShells(oldInterior, interiorOffsetsOfEnabled(zone));
             toRefill = interiorDiff[0];
-            toDrain = interiorDiff[1];
+            toDrain = withRemovedWallInsideWater(zone, interiorDiff[1], toRestore);
         }
 
         Set<String> liveShellKeys = toKeySet(combinedShellOfEnabled(zone));
@@ -1142,6 +1204,37 @@ public final class FieldManager {
         int[][] finalToDrain = toDrain;
         runShellTransition(world, zone, toRestore, toFill,
                 () -> runInteriorTransition(world, zone, finalToRefill, finalToDrain, liveShellKeys, finish));
+    }
+
+    /**
+     * A merged wall that drops out goes back to its baseline - underwater,
+     * that's water. Where that old wall now lies inside a raised underwater
+     * bubble, it's drained too so the two bubbles open into
+     * one dry space instead of leaving a wall of water where they meet.
+     */
+    private static int[][] withRemovedWallInsideWater(ForceFieldZone zone, int[][] toDrain, int[][] removedWall) {
+        if (removedWall.length == 0) {
+            return toDrain;
+        }
+        List<int[]> out = new ArrayList<>(Arrays.asList(toDrain));
+        Set<String> seen = toKeySet(toDrain);
+        for (int[] p : removedWall) {
+            for (ForceFieldZone.SphereComponent c : zone.getSphereComponents()) {
+                if (!c.isEnabled() || !c.isUnderwater()) {
+                    continue;
+                }
+                double dx = p[0] - c.getX();
+                double dy = p[1] - c.getY();
+                double dz = p[2] - c.getZ();
+                if (dx * dx + dy * dy + dz * dz < (double) c.getRadius() * c.getRadius()) {
+                    if (seen.add(ForceFieldZone.key(p[0], p[1], p[2]))) {
+                        out.add(p);
+                    }
+                    break;
+                }
+            }
+        }
+        return out.toArray(new int[0][]);
     }
 
     /**
@@ -1175,49 +1268,45 @@ public final class FieldManager {
 
     /**
      * Runs the actual two-stage ticked transition shared by every spherical
-     * zone shape change: first restores {@code toRestore} to baseline (fast
-     * pace), then fills {@code toFill} with the field's own material (slower,
-     * tactical-window pace), then calls {@code onComplete}. Either list can
-     * be empty, in which case that stage is skipped.
+     * zone shape change: first fills {@code toFill} with the field's own
+     * material (slower, tactical-window pace), then restores {@code toRestore}
+     * to baseline (fast pace) - see the note inside on why that order - then
+     * calls {@code onComplete}. Either list can be empty, in which case that
+     * stage is skipped.
      */
     private void runShellTransition(World world, ForceFieldZone zone, int[][] toRestore, int[][] toFill, Runnable onComplete) {
-        Runnable doFill = () -> {
-            if (toFill.length == 0) {
+        // The new glass goes up first and the old glass only comes down once
+        // it's complete, so a bubble that changes shape (live resize, merging,
+        // un-merging) is never open - restoring first left a gap players
+        // could walk or swim through while the new shell slowly filled in.
+        Runnable doRestore = () -> {
+            if (toRestore.length == 0) {
                 onComplete.run();
                 return;
             }
-            BlockData shell = sphereShellMaterial().createBlockData();
-            int fillPerTick = Math.max(1, plugin.getConfig().getInt("sphere-raise-blocks-per-tick", 333));
-            new SphereFillTask(world, 0, 0, 0, toFill, fillPerTick,
-                    block -> {
-                        if (block.isPassable()) {
-                            block.setBlockData(shell, false);
-                        }
-                    },
+            Map<String, String> baseline = zone.getBaseline();
+            Material shellMaterial = sphereShellMaterial();
+            int restorePerTick = Math.max(1, plugin.getConfig().getInt("sphere-lower-blocks-per-tick", 8000));
+            new SphereFillTask(world, 0, 0, 0, toRestore, restorePerTick,
+                    block -> restoreSphereBlock(block,
+                            baseline.get(ForceFieldZone.key(block.getX(), block.getY(), block.getZ())), shellMaterial, true),
                     onComplete
             ).start(plugin);
         };
 
-        if (toRestore.length == 0) {
-            doFill.run();
+        if (toFill.length == 0) {
+            doRestore.run();
             return;
         }
-        Map<String, String> baseline = zone.getBaseline();
-        int restorePerTick = Math.max(1, plugin.getConfig().getInt("sphere-lower-blocks-per-tick", 8000));
-        new SphereFillTask(world, 0, 0, 0, toRestore, restorePerTick,
+        BlockData shell = sphereShellMaterial().createBlockData();
+        int fillPerTick = Math.max(1, plugin.getConfig().getInt("sphere-raise-blocks-per-tick", 333));
+        new SphereFillTask(world, 0, 0, 0, toFill, fillPerTick,
                 block -> {
-                    String dataString = baseline.get(ForceFieldZone.key(block.getX(), block.getY(), block.getZ()));
-                    if (dataString != null) {
-                        try {
-                            block.setBlockData(Bukkit.createBlockData(dataString), false);
-                        } catch (IllegalArgumentException ex) {
-                            block.setType(Material.AIR, false);
-                        }
-                    } else {
-                        block.setType(Material.AIR, false);
+                    if (block.isPassable()) {
+                        block.setBlockData(shell, false);
                     }
                 },
-                doFill
+                doRestore
         ).start(plugin);
     }
 
@@ -1283,16 +1372,12 @@ public final class FieldManager {
             return;
         }
         int refillPerTick = Math.max(1, plugin.getConfig().getInt("beacon-underwater-refill-blocks-per-tick", 4000));
+        Material shellMaterial = sphereShellMaterial();
         new SphereFillTask(world, 0, 0, 0, toRefill, refillPerTick,
                 block -> {
-                    String dataString = baseline.get(ForceFieldZone.key(block.getX(), block.getY(), block.getZ()));
-                    if (dataString == null) {
-                        return;
-                    }
-                    try {
-                        block.setBlockData(Bukkit.createBlockData(dataString), false);
-                    } catch (IllegalArgumentException ignored) {
-                        // Corrupt stored data - leave the block as-is rather than guess.
+                    String key = ForceFieldZone.key(block.getX(), block.getY(), block.getZ());
+                    if (!liveShellKeys.contains(key)) {
+                        restoreSphereBlock(block, baseline.get(key), shellMaterial, false);
                     }
                 },
                 doDrain
@@ -1315,10 +1400,16 @@ public final class FieldManager {
      * this is what keeps that affordable.
      */
     public void setComponentRadius(ForceFieldZone zone, ForceFieldZone.SphereComponent component, int newRadius) {
+        setComponentRadius(zone, component, newRadius, false);
+    }
+
+    /** Same; {@code uncapped} (an op using /eff bypass) skips the underwater radius cap. */
+    public void setComponentRadius(ForceFieldZone zone, ForceFieldZone.SphereComponent component, int newRadius,
+                                   boolean uncapped) {
         if (!zone.isSpherical() || busySphereZones.contains(zone.getId())) {
             return;
         }
-        int clampedRadius = component.isUnderwater() ? Math.min(newRadius, underwaterMaxRadius()) : newRadius;
+        int clampedRadius = component.isUnderwater() && !uncapped ? Math.min(newRadius, underwaterMaxRadius()) : newRadius;
         if (component.getRadius() == clampedRadius) {
             return;
         }
@@ -1472,7 +1563,25 @@ public final class FieldManager {
             // own drained interior (minus anything a remaining underwater
             // neighbor still needs) floods back in right away too.
             Set<String> newInteriorKeys = toKeySet(interiorOffsetsOfEnabled(zone));
-            refillDroppedInteriorPoints(zone, world, oldInterior, newInteriorKeys);
+            refillDroppedInteriorPoints(zone, world, oldInterior, newInteriorKeys, newKeys);
+
+            // The bubble that's left reseals: its wall where the two used to
+            // open into each other was never built, so put it up now.
+            Set<String> oldKeys = toKeySet(oldShell);
+            BlockData shellData = sphereShellMaterial().createBlockData();
+            for (int[] p : newShell) {
+                String key = ForceFieldZone.key(p[0], p[1], p[2]);
+                if (oldKeys.contains(key)) {
+                    continue;
+                }
+                if (!baseline.containsKey(key)) {
+                    baseline.put(key, world.getBlockAt(p[0], p[1], p[2]).getBlockData().getAsString());
+                }
+                Block block = world.getBlockAt(p[0], p[1], p[2]);
+                if (block.isPassable()) {
+                    block.setBlockData(shellData, false);
+                }
+            }
         }
 
         save();
@@ -1727,20 +1836,11 @@ public final class FieldManager {
         int[][] offsets = baselinePoints(zone);
         Map<String, String> baseline = zone.getBaseline();
         int perTick = Math.max(1, plugin.getConfig().getInt("sphere-lower-blocks-per-tick", 8000));
+        Material shellMaterial = sphereShellMaterial();
 
         new SphereFillTask(world, 0, 0, 0, offsets, perTick,
-                block -> {
-                    String dataString = baseline.get(ForceFieldZone.key(block.getX(), block.getY(), block.getZ()));
-                    if (dataString != null) {
-                        try {
-                            block.setBlockData(Bukkit.createBlockData(dataString), false);
-                        } catch (IllegalArgumentException ex) {
-                            block.setType(Material.AIR, false);
-                        }
-                    } else {
-                        block.setType(Material.AIR, false);
-                    }
-                },
+                block -> restoreSphereBlock(block,
+                        baseline.get(ForceFieldZone.key(block.getX(), block.getY(), block.getZ())), shellMaterial, true),
                 () -> {
                     busySphereZones.remove(zone.getId());
                     zone.setEnabled(false);
@@ -1935,52 +2035,130 @@ public final class FieldManager {
         }
     }
 
+    /** One field, copied on the main thread so the file can be written in the background. */
+    private record SphereSnap(String id, int x, int y, int z, int radius, boolean enabled, boolean underwater) {
+    }
+
+    private record ZoneSnap(String name, String id, String world, int x1, int y1, int z1, int x2, int y2, int z2,
+                            boolean enabled, String shape, boolean spherical, List<SphereSnap> spheres,
+                            Map<String, String> baseline, boolean redstone, String redstoneWorld,
+                            Integer redstoneX, Integer redstoneY, Integer redstoneZ,
+                            String ownerUuid, String ownerName, boolean isPublic) {
+    }
+
+    private final ExecutorService saveExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "EFF fields.yml saver");
+        t.setDaemon(true);
+        return t;
+    });
+    private boolean savePending;
+
+    /**
+     * Saves fields.yml - in the background, about a second later. A big
+     * underwater bubble stores every block of water it drained, which can
+     * make the file tens of MB; turning that into YAML on the main thread
+     * froze the whole server for 10-30 seconds at every step of a resize
+     * (players could even walk through the glass while it was frozen). Now
+     * the main thread only copies the data (fast), the slow YAML writing
+     * happens on its own thread, and the many saves a raise / resize asks
+     * for in a row collapse into one.
+     */
     public void save() {
+        if (savePending) {
+            return;
+        }
+        savePending = true;
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            savePending = false;
+            List<ZoneSnap> snapshot = snapshot();
+            try {
+                saveExecutor.execute(() -> write(snapshot));
+            } catch (RejectedExecutionException ex) {
+                write(snapshot); // shutting down - just write it here
+            }
+        }, 20L);
+    }
+
+    /** Saves right now on this thread, after any background save still running - used when the plugin shuts down. */
+    public void saveNow() {
+        savePending = false;
+        saveExecutor.shutdown();
+        try {
+            saveExecutor.awaitTermination(60, TimeUnit.SECONDS);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
+        write(snapshot());
+    }
+
+    private List<ZoneSnap> snapshot() {
+        List<ZoneSnap> out = new ArrayList<>(zones.size());
+        for (ForceFieldZone zone : zones.values()) {
+            Cuboid c = zone.getCuboid();
+            List<SphereSnap> spheres = new ArrayList<>();
+            if (zone.isSpherical()) {
+                for (ForceFieldZone.SphereComponent comp : zone.getSphereComponents()) {
+                    spheres.add(new SphereSnap(comp.getId().toString(), comp.getX(), comp.getY(), comp.getZ(),
+                            comp.getRadius(), comp.isEnabled(), comp.isUnderwater()));
+                }
+            }
+            out.add(new ZoneSnap(zone.getName(), zone.getId().toString(), c.getWorldName(),
+                    c.getMinX(), c.getMinY(), c.getMinZ(), c.getMaxX(), c.getMaxY(), c.getMaxZ(),
+                    zone.isEnabled(), zone.getShape().name(), zone.isSpherical(), spheres,
+                    new LinkedHashMap<>(zone.getBaseline()), zone.hasRedstoneLink(), zone.getRedstoneWorld(),
+                    zone.getRedstoneX(), zone.getRedstoneY(), zone.getRedstoneZ(),
+                    zone.getOwnerUuid() != null ? zone.getOwnerUuid().toString() : null, zone.getOwnerName(),
+                    zone.isPublic()));
+        }
+        return out;
+    }
+
+    /** Builds the YAML and writes it (to a temp file first, then swapped in, so a crash never leaves half a file). */
+    private synchronized void write(List<ZoneSnap> snapshot) {
         YamlConfiguration yaml = new YamlConfiguration();
         yaml.options().pathSeparator(YAML_PATH_SEPARATOR);
         ConfigurationSection zonesSection = yaml.createSection("zones");
-        for (ForceFieldZone zone : zones.values()) {
-            ConfigurationSection z = zonesSection.createSection(zone.getName());
-            z.set("id", zone.getId().toString());
-            Cuboid c = zone.getCuboid();
-            z.set("world", c.getWorldName());
-            z.set("x1", c.getMinX());
-            z.set("y1", c.getMinY());
-            z.set("z1", c.getMinZ());
-            z.set("x2", c.getMaxX());
-            z.set("y2", c.getMaxY());
-            z.set("z2", c.getMaxZ());
-            z.set("enabled", zone.isEnabled());
-            z.set("shape", zone.getShape().name());
-            if (zone.isSpherical()) {
+        for (ZoneSnap zone : snapshot) {
+            ConfigurationSection z = zonesSection.createSection(zone.name());
+            z.set("id", zone.id());
+            z.set("world", zone.world());
+            z.set("x1", zone.x1());
+            z.set("y1", zone.y1());
+            z.set("z1", zone.z1());
+            z.set("x2", zone.x2());
+            z.set("y2", zone.y2());
+            z.set("z2", zone.z2());
+            z.set("enabled", zone.enabled());
+            z.set("shape", zone.shape());
+            if (zone.spherical()) {
                 ConfigurationSection spheres = z.createSection("spheres");
-                for (ForceFieldZone.SphereComponent comp : zone.getSphereComponents()) {
-                    ConfigurationSection cs = spheres.createSection(comp.getId().toString());
-                    cs.set("x", comp.getX());
-                    cs.set("y", comp.getY());
-                    cs.set("z", comp.getZ());
-                    cs.set("radius", comp.getRadius());
-                    cs.set("enabled", comp.isEnabled());
-                    cs.set("underwater", comp.isUnderwater());
+                for (SphereSnap comp : zone.spheres()) {
+                    ConfigurationSection cs = spheres.createSection(comp.id());
+                    cs.set("x", comp.x());
+                    cs.set("y", comp.y());
+                    cs.set("z", comp.z());
+                    cs.set("radius", comp.radius());
+                    cs.set("enabled", comp.enabled());
+                    cs.set("underwater", comp.underwater());
                 }
             }
 
             ConfigurationSection baselineSection = z.createSection("baseline");
-            for (Map.Entry<String, String> entry : zone.getBaseline().entrySet()) {
+            for (Map.Entry<String, String> entry : zone.baseline().entrySet()) {
                 baselineSection.set(entry.getKey(), entry.getValue());
             }
 
-            if (zone.hasRedstoneLink()) {
+            if (zone.redstone()) {
                 ConfigurationSection redstone = z.createSection("redstone");
-                redstone.set("world", zone.getRedstoneWorld());
-                redstone.set("x", zone.getRedstoneX());
-                redstone.set("y", zone.getRedstoneY());
-                redstone.set("z", zone.getRedstoneZ());
+                redstone.set("world", zone.redstoneWorld());
+                redstone.set("x", zone.redstoneX());
+                redstone.set("y", zone.redstoneY());
+                redstone.set("z", zone.redstoneZ());
             }
 
-            if (zone.getOwnerUuid() != null) {
-                z.set("owner-uuid", zone.getOwnerUuid().toString());
-                z.set("owner-name", zone.getOwnerName());
+            if (zone.ownerUuid() != null) {
+                z.set("owner-uuid", zone.ownerUuid());
+                z.set("owner-name", zone.ownerName());
             }
 
             z.set("public", zone.isPublic());
@@ -1990,7 +2168,13 @@ public final class FieldManager {
             if (!plugin.getDataFolder().exists()) {
                 plugin.getDataFolder().mkdirs();
             }
-            yaml.save(file);
+            File tmp = new File(file.getParentFile(), file.getName() + ".tmp");
+            yaml.save(tmp);
+            try {
+                Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException ex) {
+                Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
         } catch (IOException ex) {
             plugin.getLogger().log(Level.SEVERE, "Failed to save fields.yml", ex);
         }

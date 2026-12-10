@@ -78,11 +78,12 @@ power-draw:
 # The field menu (lectern / book) and the beacon menu draw a custom window
 # from your resource pack instead of the plain chest look: the title becomes
 # a glyph from the font below (assets/eff/font/gui.json in the pack, pointing
-# at textures/gui/container/eff_force_field_generator.png). Players WITHOUT
-# the pack would see a missing-character box in the title - set enabled to
-# false if you don't push the pack to everyone.
+# at textures/gui/container/eff_force_field_generator.png). The skin only shows
+# while the Aethieus Core plugin sends players the Aethieus resource pack -
+# without Aethieus Core, EFF keeps the plain look (and its lecterns stay
+# vanilla lecterns). enabled: false turns the skin off even with Aethieus Core.
 gui:
-  # grey glass panes in unused slots (leave off while the skin draws the slots)
+  # grey glass panes in unused slots while the skin is showing (always on without it)
   filler: false
   skin:
     enabled: true
@@ -178,7 +179,7 @@ beacon-underwater-refill-blocks-per-tick: 4000
 beacon-field-max-per-player: 2
 
 # If a player places a second beacon inside one of their own existing
-# bubbles, the two merge into a single field instead of creating a separate
+# bubbles (or close enough that its bubble would overlap one), the two merge into a single field instead of creating a separate
 # one - whenever both happen to be raised at once, the shell wherever the two
 # spheres overlap is removed, so the merged shape reads as one connected
 # space rather than two bubbles sealed against each other. Each beacon keeps

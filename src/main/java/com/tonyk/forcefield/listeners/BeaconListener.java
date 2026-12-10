@@ -30,6 +30,7 @@ import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
+import com.tonyk.forcefield.util.LimitBypass;
 
 import java.util.HashSet;
 import java.util.Set;
@@ -79,6 +80,15 @@ public final class BeaconListener implements Listener {
      * Determined once, at placement time, and permanent for that beacon's
      * lifetime (see ForceFieldZone.SphereComponent#isUnderwater).
      */
+    private static boolean hasUnderwaterComponent(ForceFieldZone zone) {
+        for (ForceFieldZone.SphereComponent c : zone.getSphereComponents()) {
+            if (c.isUnderwater()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private boolean isUnderwater(Block block) {
         if (block.getType() == Material.WATER) {
             return true;
@@ -116,15 +126,31 @@ public final class BeaconListener implements Listener {
         }
 
         int max = Math.max(0, plugin.getConfig().getInt("beacon-field-max-per-player", 2));
-        if (fields.countPlayerBeacons(player.getUniqueId()) >= max) {
+        if (!LimitBypass.isOn(plugin, player) && fields.countPlayerBeacons(player.getUniqueId()) >= max) {
             event.setCancelled(true);
             messages.send(player, "beacon-limit-reached", "max", String.valueOf(max));
             return;
         }
 
-        boolean underwater = isUnderwater(block);
-        int radius = underwater ? Math.min(defaultRadius(), fields.underwaterMaxRadius()) : defaultRadius();
         Location placeLoc = block.getLocation();
+        // A beacon placed inside one of the player's own bubbles that is
+        // underwater counts as underwater too, even though it sits in the
+        // already-drained (dry) inside: otherwise its bubble would never
+        // drain, and the merged wall between the two would be put back as
+        // the water that was there before, leaving a wall where they touch.
+        // It also joins one of the player's own bubbles that its new bubble
+        // would overlap, not only one it's placed inside (underwater bubbles
+        // are capped small, so two of them easily overlap without either
+        // beacon sitting inside the other's bubble).
+        boolean wet = isUnderwater(block);
+        boolean uncapped = LimitBypass.isOn(plugin, player); // /eff bypass also lifts the underwater size cap
+        int ownRadius = wet && !uncapped ? Math.min(defaultRadius(), fields.underwaterMaxRadius()) : defaultRadius();
+        ForceFieldZone existing = fields.findOwnedSphereZoneContaining(player.getUniqueId(), placeLoc);
+        if (existing == null) {
+            existing = fields.findOwnedSphereZoneOverlapping(player.getUniqueId(), placeLoc, ownRadius);
+        }
+        boolean underwater = wet || (existing != null && hasUnderwaterComponent(existing));
+        int radius = underwater && !uncapped ? Math.min(defaultRadius(), fields.underwaterMaxRadius()) : defaultRadius();
         // If this beacon lands inside one of the player's own existing
         // bubbles, merge it into that zone as a second component instead of
         // creating a brand new one. The new beacon always starts off, exactly
@@ -133,7 +159,6 @@ public final class BeaconListener implements Listener {
         // bubble, so whatever's already raised stays raised. Once the player
         // raises this new one too, the shared wall between the two gets
         // removed automatically.
-        ForceFieldZone existing = fields.findOwnedSphereZoneContaining(player.getUniqueId(), placeLoc);
         boolean merged = existing != null;
 
         ForceFieldZone zone;
@@ -151,7 +176,7 @@ public final class BeaconListener implements Listener {
 
         messages.send(player, merged ? "beacon-field-merged" : "beacon-field-created",
                 "name", zone.getName(), "radius", String.valueOf(radius));
-        if (underwater) {
+        if (underwater && !uncapped) {
             messages.send(player, "beacon-underwater-capped", "max", String.valueOf(fields.underwaterMaxRadius()));
         }
     }
@@ -190,7 +215,7 @@ public final class BeaconListener implements Listener {
 
         Location loc = clicked.getLocation();
         plugin.getServer().getScheduler().runTask(plugin, () ->
-                player.openInventory(BeaconFieldMenu.create(plugin, fields, zone.getId(), loc)));
+                player.openInventory(BeaconFieldMenu.create(plugin, fields, zone.getId(), loc, player)));
     }
 
     /**

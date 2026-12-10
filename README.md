@@ -26,7 +26,7 @@ https://modrinth.com/plugin/energy-force-field
 mvn clean package
 ```
 
-The compiled plugin jar will be at `target/EFF-1.4.0.jar`. Drop it into
+The compiled plugin jar will be at `target/EFF-1.5.0.jar`. Drop it into
 your server's `plugins/` folder and (re)start the server.
 
 ## Quick start (GUI)
@@ -207,13 +207,23 @@ itself actually start forming.
 
 Each player can have at most `beacon-field-max-per-player` beacons placed at
 once (2 by default). If you place a second beacon **inside one of your own
-existing bubbles**, it doesn't create a separate field - it merges into that
-same field as a second component. Merging never disturbs the existing
+existing bubbles, or close enough that its bubble would overlap one**, it
+doesn't create a separate field - it merges into that same field as a second
+component. A beacon that joins an underwater bubble counts as underwater too
+(capped radius, dry inside), even when it's placed in the drained part. Merging never disturbs the existing
 bubble's own state, and the new beacon always starts off, exactly like a
 brand new field does - there's no forced lowering, no reforming, nothing
 happens to what's already up. Merging only ever happens within your own
 fields; placing a beacon inside someone else's bubble has no special effect.
 A merged pair still counts as 2 beacons against your limit.
+
+**Ops:** `/eff bypass` turns the limit off for yourself (run it again to turn
+it back on). It also lifts the underwater size cap
+(`beacon-field-underwater-max-radius`) for the generators you place or resize
+- Medium and Large work underwater too, but a big underwater bubble drains
+(and saves) a lot of water, so expect a longer raise and a bigger fields.yml. It's saved on you, so it stays on through relogs and restarts,
+and only works while you're an op. Generators placed while bypassing stay
+when you turn it off - you just can't place more until you're under the limit.
 
 **Each beacon in a merged field has its own independent lever, radius, and
 Delete button** - turning one on or off, resizing it, or deleting it never
@@ -552,6 +562,20 @@ don't own unless it's public or they're an admin.
   designed.
 - Zones persist in `plugins/EFF/fields.yml`, including owner, which
   blocks to restore, and any redstone link, so they survive restarts.
+
+## Changes in 1.5.0
+
+- **`/eff bypass`** (ops): ignore the Force Field Generator limit and the
+  underwater size cap for yourself.
+- **Merging bubbles**: a generator now merges into your field when its bubble
+  would overlap one of yours (not only when placed inside), and one that joins
+  an underwater field drains like the rest of it - fixes underwater bubbles
+  that stayed walled off from each other.
+- **Aethieus Core** (optional soft dependency): the menu skin and the lectern
+  model only show while Aethieus Core sends players the Aethieus resource
+  pack; without it EFF keeps the plain look instead of missing textures.
+- EFF's items show up in the CustomBlocks `/cb` menu and the Aethieus
+  creative tab.
 
 ## Changes in 1.4.0
 
